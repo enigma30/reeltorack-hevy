@@ -18,6 +18,22 @@ interface DemoScenarioMeta {
   recommendedGymPresetId: string;
 }
 
+interface ExistingHevyRoutineSummary {
+  id: string;
+  title: string;
+  exerciseCount: number;
+  updatedAt: string | null;
+}
+
+interface StoredSnapshotItem {
+  snapshotId: string;
+  hevyRoutineId: string;
+  reason: string;
+  summary: string;
+  previousRoutineBody?: unknown;
+  createdAtIso: string;
+}
+
 interface SessionState {
   connected: boolean;
   authMode: "hevy_oauth" | "dev_api_key" | "sandbox_demo";
@@ -32,19 +48,14 @@ interface SessionState {
     remainingUserCalls: number;
   };
   gyms: GymProfile[];
+  existingHevyRoutines?: ExistingHevyRoutineSummary[];
   managedRoutines: Array<{
     hevyRoutineId: string;
     routineTitle: string;
     gymProfileId: string;
     updatedAtIso: string;
   }>;
-  snapshots: Array<{
-    snapshotId: string;
-    hevyRoutineId: string;
-    reason: string;
-    summary: string;
-    createdAtIso: string;
-  }>;
+  snapshots: StoredSnapshotItem[];
   webhookReceipts: Array<{
     workoutId: string;
     processedAtIso: string;
@@ -110,6 +121,12 @@ export function ReelToRackStudio(props: {
     hevyDeepLink?: string;
   } | null>(null);
   const [sessionState, setSessionState] = useState<SessionState | null>(null);
+  const [selectedReplaceRoutineId, setSelectedReplaceRoutineId] = useState<string>("");
+  const [routineLimitPrompt, setRoutineLimitPrompt] = useState<{
+    message: string;
+    routines: ExistingHevyRoutineSummary[];
+  } | null>(null);
+  const [localSnapshots, setLocalSnapshots] = useState<StoredSnapshotItem[]>([]);
 
   const workoutClipInputRef = useRef<HTMLInputElement | null>(null);
   const gymVideoInputRef = useRef<HTMLInputElement | null>(null);
@@ -127,6 +144,17 @@ export function ReelToRackStudio(props: {
   useEffect(() => {
     const savedKey = window.sessionStorage.getItem(BYOK_STORAGE_KEY) ?? "";
     if (savedKey) setByokKey(savedKey);
+    try {
+      const savedLocal = window.localStorage.getItem(BRAND.localStorageKey);
+      if (savedLocal) {
+        const parsed = JSON.parse(savedLocal) as { snapshots?: StoredSnapshotItem[] };
+        if (Array.isArray(parsed.snapshots)) {
+          setLocalSnapshots(parsed.snapshots);
+        }
+      }
+    } catch {
+      // Ignore malformed localStorage
+    }
     void refreshSession();
 
     const params = new URLSearchParams(window.location.search);
@@ -363,10 +391,34 @@ export function ReelToRackStudio(props: {
     await recompileDeterministic(extract, activeGym, slotOverrides, nextSkips);
   };
 
-  const handleSyncToHevy = async () => {
+  const persistLocalSnapshot = useCallback((snap: StoredSnapshotItem) => {
+    setLocalSnapshots((prev) => {
+      const next = [snap, ...prev.filter((s) => s.snapshotId !== snap.snapshotId)].slice(0, 25);
+      try {
+        window.localStorage.setItem(
+          BRAND.localStorageKey,
+          JSON.stringify({ snapshots: next })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSyncToHevy = async (overrideReplaceId?: string | null) => {
     setErrorBanner(null);
     setSuccessBanner(null);
-    setBusyMessage("Syncing Custom Exercises & Playable Routine to Hevy...");
+    const targetReplaceId =
+      overrideReplaceId !== undefined
+        ? overrideReplaceId
+        : selectedReplaceRoutineId || null;
+
+    setBusyMessage(
+      targetReplaceId
+        ? "Backing up existing Hevy routine & updating slot in-place via PUT /v1/routines/{id}..."
+        : "Syncing Custom Exercises & Playable Routine to Hevy..."
+    );
 
     try {
       const res = await fetch("/api/hevy/routines/sync", {
@@ -376,18 +428,38 @@ export function ReelToRackStudio(props: {
           extract,
           gymProfile: activeGym,
           slotResolutionOverrides: slotOverrides,
-          skipGymAdaptationSlots: skipSwapSlots
+          skipGymAdaptationSlots: skipSwapSlots,
+          replaceRoutineId: targetReplaceId
         })
       });
       const data = (await res.json()) as {
         ok?: boolean;
+        reasonCode?: string;
+        existingRoutines?: ExistingHevyRoutineSummary[];
+        backupSnapshot?: StoredSnapshotItem;
         message?: string;
         hevyDeepLink?: string;
         error?: string;
       };
+
+      if (res.status === 409 && data.reasonCode === "ROUTINE_LIMIT_EXCEEDED") {
+        setRoutineLimitPrompt({
+          message:
+            data.error ??
+            "Hevy Free accounts allow up to 4 saved routines. Pick a routine slot below to update in-place (full backup saved for 1-Tap Restore!).",
+          routines: data.existingRoutines ?? sessionState?.existingHevyRoutines ?? []
+        });
+        return;
+      }
+
       if (!res.ok || !data.ok) {
         setErrorBanner(data.error ?? "Routine sync failed.");
         return;
+      }
+
+      setRoutineLimitPrompt(null);
+      if (data.backupSnapshot) {
+        persistLocalSnapshot(data.backupSnapshot);
       }
       setSuccessBanner({
         message: data.message ?? "Synced to Hevy — Open Hevy to Train!",
@@ -529,14 +601,22 @@ export function ReelToRackStudio(props: {
     }
   };
 
-  const handleUndoSnapshot = async (snapshotId: string) => {
+  const handleUndoSnapshot = async (snap: StoredSnapshotItem) => {
     setErrorBanner(null);
     setBusyMessage("Restoring pre-mutation routine snapshot via PUT /v1/routines/{id}...");
     try {
       const res = await fetch("/api/hevy/routines/undo", {
         method: "POST",
         headers: buildHeaders(true),
-        body: JSON.stringify({ snapshotId })
+        body: JSON.stringify({
+          snapshotId: snap.snapshotId,
+          directSnapshot: snap.previousRoutineBody
+            ? {
+                hevyRoutineId: snap.hevyRoutineId,
+                previousRoutineBody: snap.previousRoutineBody
+              }
+            : undefined
+        })
       });
       const data = (await res.json()) as { ok?: boolean; summary?: string; error?: string };
       if (!res.ok || !data.ok) {
@@ -549,6 +629,17 @@ export function ReelToRackStudio(props: {
       setBusyMessage(null);
     }
   };
+
+  const mergedSnapshots: StoredSnapshotItem[] = (() => {
+    const map = new Map<string, StoredSnapshotItem>();
+    for (const s of localSnapshots) map.set(s.snapshotId, s);
+    for (const s of sessionState?.snapshots ?? []) {
+      if (!map.has(s.snapshotId)) map.set(s.snapshotId, s);
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      b.createdAtIso.localeCompare(a.createdAtIso)
+    );
+  })();
 
   const swapCount = plan.slots.filter((s) => s.gymSwapApplied !== null).length;
 
@@ -985,22 +1076,89 @@ export function ReelToRackStudio(props: {
               })}
             </div>
 
+            {/* Free-Tier 4-Routine Cap Auto-Recovery Picker */}
+            {routineLimitPrompt && (
+              <div
+                className="swap-banner"
+                style={{
+                  marginTop: 18,
+                  padding: 16,
+                  flexDirection: "column",
+                  alignItems: "stretch",
+                  gap: 12
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: 14.5, marginBottom: 3 }}>
+                    🛡️ Hevy Free-Tier 4-Routine Limit Reached — Pick a Slot to Update In-Place (1-Tap Undo Backed Up!)
+                  </div>
+                  <div style={{ fontSize: 13, opacity: 0.95 }}>
+                    {routineLimitPrompt.message}
+                  </div>
+                </div>
+                <div className="demo-chips" style={{ marginTop: 0 }}>
+                  {routineLimitPrompt.routines.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      className="demo-chip"
+                      disabled={Boolean(busyMessage)}
+                      onClick={() => {
+                        setSelectedReplaceRoutineId(r.id);
+                        void handleSyncToHevy(r.id);
+                      }}
+                    >
+                      <span className="badge-pill badge-amber">
+                        {r.exerciseCount} exercises · Save Backup &amp; Update
+                      </span>
+                      <div style={{ fontWeight: 700, fontSize: 14.5, marginTop: 6 }}>
+                        🔄 Replace &ldquo;{r.title}&rdquo; →
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="sync-footer">
-              <div className="subtext">
+              <div className="subtext" style={{ flex: 1, minWidth: 240 }}>
                 Pushes custom exercises, sets, hardware-quantized weights &amp; timestamped form
                 cues directly into your Hevy app so you train and log natively in Hevy.
               </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ fontSize: 15, padding: "12px 22px" }}
-                disabled={Boolean(busyMessage)}
-                onClick={() => void handleSyncToHevy()}
-              >
-                {sessionState?.connected
-                  ? `🚀 Sync Routine to Hevy [${BRAND.hevyDefaultFolderTitle}] →`
-                  : "🚀 Simulate Sync to Hevy (or Connect OAuth Top-Right) →"}
-              </button>
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+                {sessionState?.connected &&
+                  (sessionState.existingHevyRoutines?.length ?? 0) > 0 && (
+                    <select
+                      aria-label="Target Hevy Routine Slot"
+                      className="select-pill"
+                      value={selectedReplaceRoutineId}
+                      onChange={(e) => setSelectedReplaceRoutineId(e.target.value)}
+                    >
+                      <option value="">
+                        ➕ Create New Routine ({sessionState.existingHevyRoutines?.length ?? 0}{" "}
+                        in Hevy)
+                      </option>
+                      {sessionState.existingHevyRoutines?.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          🔄 Update Slot: {r.title} (Saves Undo Backup)
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ fontSize: 15, padding: "12px 22px" }}
+                  disabled={Boolean(busyMessage)}
+                  onClick={() => void handleSyncToHevy()}
+                >
+                  {sessionState?.connected
+                    ? selectedReplaceRoutineId
+                      ? "🔄 Backup & Update Selected Hevy Routine →"
+                      : `🚀 Sync Routine to Hevy [${BRAND.hevyDefaultFolderTitle}] →`
+                    : "🚀 Simulate Sync to Hevy (or Connect OAuth Top-Right) →"}
+                </button>
+              </div>
             </div>
           </section>
         </>
@@ -1210,14 +1368,14 @@ export function ReelToRackStudio(props: {
               <h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 10 }}>
                 Immutable Routine Snapshots (1-Tap Undo)
               </h3>
-              {(sessionState?.snapshots.length ?? 0) === 0 ? (
+              {mergedSnapshots.length === 0 ? (
                 <p className="subtext">
-                  Every routine sync and webhook mutation stores a pre-change backup here so you can
-                  revert in 1 tap.
+                  Every routine sync, slot replacement, and webhook mutation stores a pre-change
+                  backup here so you can revert in 1 tap.
                 </p>
               ) : (
                 <div className="slot-grid" style={{ marginTop: 0 }}>
-                  {sessionState?.snapshots.map((snap) => (
+                  {mergedSnapshots.map((snap) => (
                     <div key={snap.snapshotId} className="slot-card">
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
                         <div>
@@ -1229,7 +1387,7 @@ export function ReelToRackStudio(props: {
                         <button
                           type="button"
                           className="btn"
-                          onClick={() => void handleUndoSnapshot(snap.snapshotId)}
+                          onClick={() => void handleUndoSnapshot(snap)}
                         >
                           ↩ Restore
                         </button>

@@ -102,6 +102,7 @@ grant_type=refresh_token&refresh_token={REFRESH_TOKEN}&client_id={HEVY_CLIENT_ID
 
 ### 3.3 Routines (`GET`, `POST /v1/routines`, `PUT /v1/routines/{routineId}`)
 - `POST /v1/routines` accepts `folder_id` inside `routine`.
+- **Free-Tier 4-Routine Cap (`HTTP 403 routine-limit-exceeded`):** Free Hevy accounts are capped at **4 saved routines** (`POST /v1/routines` returns `403` `{"error":"routine-limit-exceeded"}`). ReelToRack handles this via `GET /v1/routines` + `PUT /v1/routines/{routineId}` in-place slot replacement after snapshotting the displaced routine for 1-Tap Undo restore.
 - `PUT /v1/routines/{routineId}` **does NOT accept `folder_id`**—strip `folder_id` on `PUT` requests.
 - All `weight_kg` values are stored in **kilograms**, even when the user's Hevy app displays pounds (`1 lb = 0.45359237 kg`).
 

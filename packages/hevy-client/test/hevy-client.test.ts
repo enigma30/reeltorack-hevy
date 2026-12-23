@@ -2,8 +2,10 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   buildHevyAuthorizeUrl,
+  convertFetchedRoutineToPutBody,
   HevyApiClient,
   HevyCustomLimitExceededError,
+  HevyRoutineLimitExceededError,
   parseHevyWebhookPayload,
   verifyHevyWebhookSignature
 } from "../src/index.js";
@@ -101,5 +103,59 @@ describe("@reeltorack/hevy-client quirks, OAuth & HMAC webhook verification", ()
       workoutId: "wk-999",
       hevyUserId: "usr-42"
     });
+  });
+
+  it("throws typed HevyRoutineLimitExceededError on 403 4-routine Free-tier cap and converts fetched routines for PUT backup", async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          error: "routine-limit-exceeded",
+          message: "Free accounts are limited to 4 routines."
+        }),
+        { status: 403, headers: { "Content-Type": "application/json" } }
+      );
+
+    const client = new HevyApiClient(
+      { type: "oauth_bearer", accessToken: "tok_123" },
+      { fetchImpl: mockFetch }
+    );
+
+    await expect(
+      client.createRoutine({
+        routine: {
+          title: "5th Routine",
+          folder_id: null,
+          notes: "",
+          exercises: [
+            {
+              exercise_template_id: "79D0BB3A",
+              superset_id: null,
+              rest_seconds: 90,
+              notes: null,
+              sets: [{ type: "normal", weight_kg: 60, reps: 8, distance_meters: null, duration_seconds: null, custom_metric: null, rep_range: null }]
+            }
+          ]
+        }
+      })
+    ).rejects.toBeInstanceOf(HevyRoutineLimitExceededError);
+
+    const converted = convertFetchedRoutineToPutBody({
+      id: "r-existing-1",
+      title: "Old Push Day",
+      folder_id: 12,
+      notes: "Original notes",
+      exercises: [
+        {
+          exercise_template_id: "79D0BB3A",
+          title: "Bench Press (Barbell)",
+          rest_seconds: 120,
+          notes: "Keep arch",
+          sets: [{ type: "normal", weight_kg: 80, reps: 8, rep_range: { start: 6, end: 8 } }]
+        }
+      ]
+    });
+    expect("folder_id" in converted).toBe(false);
+    expect(converted.title).toBe("Old Push Day");
+    expect(converted.exercises[0]?.exercise_template_id).toBe("79D0BB3A");
   });
 });

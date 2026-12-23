@@ -32,6 +32,66 @@ export class HevyCustomLimitExceededError extends HevyApiError {
   }
 }
 
+export class HevyRoutineLimitExceededError extends HevyApiError {
+  constructor(message = "Free Hevy accounts are capped at 4 saved routines.") {
+    super(message, 403, "routine-limit-exceeded");
+    this.name = "HevyRoutineLimitExceededError";
+  }
+}
+
+export interface HevyFetchedRoutine {
+  id: string;
+  title: string;
+  folder_id: number | null;
+  notes: string | null;
+  updated_at?: string;
+  exercises: Array<{
+    exercise_template_id: string;
+    title?: string;
+    superset_id?: number | null;
+    rest_seconds?: number | null;
+    notes?: string | null;
+    sets: Array<{
+      type?: "warmup" | "normal" | "failure" | "dropset";
+      weight_kg?: number | null;
+      reps?: number | null;
+      distance_meters?: number | null;
+      duration_seconds?: number | null;
+      custom_metric?: number | null;
+      rep_range?: { start: number | null; end: number | null } | null;
+    }>;
+  }>;
+}
+
+/**
+ * Converts a routine returned by GET /v1/routines into a clean PutRoutinesRequestBody["routine"]
+ * (stripping read-only fields like folder_id, index, and exercise title) for 1-Tap Undo backups.
+ */
+export function convertFetchedRoutineToPutBody(
+  fetched: HevyFetchedRoutine
+): PutRoutinesRequestBody["routine"] {
+  const mapped = {
+    title: fetched.title,
+    notes: fetched.notes ?? null,
+    exercises: fetched.exercises.map((ex) => ({
+      exercise_template_id: ex.exercise_template_id,
+      superset_id: ex.superset_id ?? null,
+      rest_seconds: ex.rest_seconds ?? null,
+      notes: ex.notes ?? null,
+      sets: ex.sets.map((s) => ({
+        type: s.type ?? "normal",
+        weight_kg: s.weight_kg ?? null,
+        reps: s.reps ?? null,
+        distance_meters: s.distance_meters ?? null,
+        duration_seconds: s.duration_seconds ?? null,
+        custom_metric: s.custom_metric ?? null,
+        rep_range: s.rep_range ?? null
+      }))
+    }))
+  };
+  return PutRoutinesRequestSchema.parse({ routine: mapped }).routine;
+}
+
 export type HevyAuthCredentials =
   | { type: "oauth_bearer"; accessToken: string }
   | { type: "api_key"; apiKey: string };
@@ -204,6 +264,40 @@ export class HevyApiClient {
     return data.routine_folder?.id ?? data.id ?? null;
   }
 
+  async listRoutines(maxPages = 3): Promise<HevyFetchedRoutine[]> {
+    const out: HevyFetchedRoutine[] = [];
+    let page = 1;
+    while (page <= maxPages) {
+      const res = await this.fetchImpl(
+        `${this.baseUrl}/v1/routines?page=${page}&pageSize=10`,
+        { method: "GET", headers: this.buildHeaders() }
+      );
+      if (!res.ok) break;
+      const data = (await res.json()) as {
+        page_count?: number;
+        routines?: Array<Record<string, unknown>>;
+      };
+      const items = data.routines ?? [];
+      for (const raw of items) {
+        if (!raw.id || !raw.title) continue;
+        out.push({
+          id: String(raw.id),
+          title: String(raw.title),
+          folder_id: typeof raw.folder_id === "number" ? raw.folder_id : null,
+          notes: typeof raw.notes === "string" ? raw.notes : null,
+          updated_at: typeof raw.updated_at === "string" ? raw.updated_at : undefined,
+          exercises: Array.isArray(raw.exercises)
+            ? (raw.exercises as HevyFetchedRoutine["exercises"])
+            : []
+        });
+      }
+      const pageCount = data.page_count ?? 1;
+      if (page >= pageCount || items.length === 0) break;
+      page += 1;
+    }
+    return out;
+  }
+
   async createRoutine(body: PostRoutinesRequestBody): Promise<HevyCreatedRoutineSummary> {
     const validated = PostRoutinesRequestSchema.parse(body);
     const res = await this.fetchImpl(`${this.baseUrl}/v1/routines`, {
@@ -213,6 +307,9 @@ export class HevyApiClient {
     });
     const rawText = await res.text();
     if (!res.ok) {
+      if (res.status === 403 && rawText.includes("routine-limit-exceeded")) {
+        throw new HevyRoutineLimitExceededError(rawText);
+      }
       throw new HevyApiError(
         `POST /v1/routines failed (${res.status}): ${rawText.slice(0, 220)}`,
         res.status

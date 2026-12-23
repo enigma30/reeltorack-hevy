@@ -1,13 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { compileWorkoutToHevyPlan } from "@reeltorack/compiler";
-import { HevyCustomLimitExceededError } from "@reeltorack/hevy-client";
+import {
+  convertFetchedRoutineToPutBody,
+  HevyCustomLimitExceededError,
+  HevyRoutineLimitExceededError
+} from "@reeltorack/hevy-client";
 import { ExerciseProgressionRule } from "@reeltorack/progression";
 import {
   BRAND,
   GymProfileSchema,
   VideoWorkoutExtractSchema
 } from "@reeltorack/shared";
+import { RoutineSnapshotRecord } from "@reeltorack/storage";
 import {
   getAuthenticatedSession,
   getStore,
@@ -21,6 +26,7 @@ export async function POST(req: NextRequest) {
       gymProfile: unknown;
       slotResolutionOverrides?: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">;
       skipGymAdaptationSlots?: number[];
+      replaceRoutineId?: string | null;
     };
 
     const extract = VideoWorkoutExtractSchema.parse(body.extract);
@@ -28,12 +34,13 @@ export async function POST(req: NextRequest) {
     const overrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK"> = {
       ...(body.slotResolutionOverrides ?? {})
     };
+    const replaceRoutineId = body.replaceRoutineId?.trim() || null;
 
     const store = getStore();
     const session = await getAuthenticatedSession();
     const resolved = await resolveHevyClientForUser(session?.hevyUserId);
 
-    // Preview Sandbox Mode when user hasn't connected Hevy OAuth yet (lets users test full sync + progression + undo!)
+    // Preview Sandbox Mode when user hasn't connected Hevy OAuth yet
     if (!resolved) {
       const sandboxPlan = compileWorkoutToHevyPlan(extract, gym, {
         slotResolutionOverrides: overrides,
@@ -70,7 +77,7 @@ export async function POST(req: NextRequest) {
         updatedAtIso: nowIso
       });
 
-      await store.saveRoutineSnapshot({
+      const backupSnapshot: RoutineSnapshotRecord = {
         snapshotId: `snap-${randomUUID().slice(0, 8)}`,
         hevyRoutineId: fakeRoutineId,
         hevyUserId: "demo-sandbox-user",
@@ -82,7 +89,8 @@ export async function POST(req: NextRequest) {
           exercises: sandboxPlan.hevyPostRoutinePayload.routine.exercises
         },
         createdAtIso: nowIso
-      });
+      };
+      await store.saveRoutineSnapshot(backupSnapshot);
 
       return NextResponse.json({
         ok: true,
@@ -92,15 +100,18 @@ export async function POST(req: NextRequest) {
         folderTitle: BRAND.hevyDefaultFolderTitle,
         mintedCustomExercises: sandboxPlan.hevyCustomExercisePayloads.map((c) => c.exercise.title),
         autoFallbackTriggered: false,
+        backupSnapshot,
         hevyDeepLink: BRAND.hevyDeepLinkUri,
         message:
           "Simulated Sync in Preview Sandbox! Connect with Hevy OAuth in the top bar to push directly into your Hevy mobile app."
       });
     }
 
-    // Live Hevy OAuth / API Sync!
+    // Live Hevy OAuth / API Sync
     const liveTemplates = await resolved.client.getAllExerciseTemplates();
-    const folderId = await resolved.client.ensureRoutineFolder(BRAND.hevyDefaultFolderTitle);
+    const folderId = replaceRoutineId
+      ? null
+      : await resolved.client.ensureRoutineFolder(BRAND.hevyDefaultFolderTitle);
 
     let plan = compileWorkoutToHevyPlan(extract, gym, {
       liveTemplates,
@@ -124,7 +135,6 @@ export async function POST(req: NextRequest) {
         mintedTitles.push(slot.customDraft.exercise.title);
       } catch (err) {
         if (err instanceof HevyCustomLimitExceededError) {
-          // Graceful 7-custom-exercise Free-Tier recovery!
           autoFallbackTriggered = true;
           overrides[slot.slotIndex] = "NATIVE_FALLBACK";
         } else {
@@ -133,7 +143,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Final compile injecting real minted custom template IDs and any 403 fallback overrides
+    // Final compile injecting real minted custom template IDs and any 403 custom fallback overrides
     plan = compileWorkoutToHevyPlan(extract, gym, {
       liveTemplates,
       folderId,
@@ -142,7 +152,89 @@ export async function POST(req: NextRequest) {
       mintedCustomTemplateIds
     });
 
-    const created = await resolved.client.createRoutine(plan.hevyPostRoutinePayload);
+    const nowIso = new Date().toISOString();
+    let targetRoutineId: string;
+    let targetRoutineTitle: string;
+    let backupSnapshot: RoutineSnapshotRecord;
+
+    if (replaceRoutineId) {
+      // Back up the existing Hevy routine BEFORE overwriting via PUT /v1/routines/{id} (0 new slots used!)
+      const currentRoutines = await resolved.client.listRoutines(2);
+      const existingToBackup = currentRoutines.find((r) => r.id === replaceRoutineId);
+      const previousPutBody = existingToBackup
+        ? convertFetchedRoutineToPutBody(existingToBackup)
+        : {
+            title: plan.hevyPostRoutinePayload.routine.title,
+            notes: plan.hevyPostRoutinePayload.routine.notes ?? null,
+            exercises: plan.hevyPostRoutinePayload.routine.exercises
+          };
+
+      backupSnapshot = {
+        snapshotId: `snap-${randomUUID().slice(0, 8)}`,
+        hevyRoutineId: replaceRoutineId,
+        hevyUserId: resolved.hevyUserId,
+        reason: "gym_swap",
+        summary: existingToBackup
+          ? `Backup of "${existingToBackup.title}" (before replacing with "${plan.hevyPostRoutinePayload.routine.title}")`
+          : `Pre-update backup of routine ${replaceRoutineId}`,
+        previousRoutineBody: previousPutBody,
+        createdAtIso: nowIso
+      };
+      await store.saveRoutineSnapshot(backupSnapshot);
+
+      const updated = await resolved.client.updateRoutine(replaceRoutineId, {
+        routine: {
+          title: plan.hevyPostRoutinePayload.routine.title,
+          notes: plan.hevyPostRoutinePayload.routine.notes ?? null,
+          exercises: plan.hevyPostRoutinePayload.routine.exercises
+        }
+      });
+      targetRoutineId = updated.id;
+      targetRoutineTitle = updated.title;
+    } else {
+      try {
+        const created = await resolved.client.createRoutine(plan.hevyPostRoutinePayload);
+        targetRoutineId = created.id;
+        targetRoutineTitle = created.title;
+      } catch (err) {
+        if (err instanceof HevyRoutineLimitExceededError) {
+          // Free Hevy accounts cap saved routines at 4: return existing routines for 1-tap slot replacement!
+          const currentRoutines = await resolved.client.listRoutines(1);
+          return NextResponse.json(
+            {
+              ok: false,
+              reasonCode: "ROUTINE_LIMIT_EXCEEDED",
+              mintedCustomExercises: mintedTitles,
+              existingRoutines: currentRoutines.map((r) => ({
+                id: r.id,
+                title: r.title,
+                exerciseCount: r.exercises.length,
+                updatedAt: r.updated_at ?? null
+              })),
+              error:
+                "Hevy Free accounts allow up to 4 saved routines. Pick any existing routine slot below to update in-place — we save a full backup first so you can 1-Tap Restore it anytime!"
+            },
+            { status: 409 }
+          );
+        }
+        throw err;
+      }
+
+      backupSnapshot = {
+        snapshotId: `snap-${randomUUID().slice(0, 8)}`,
+        hevyRoutineId: targetRoutineId,
+        hevyUserId: resolved.hevyUserId,
+        reason: "initial_sync",
+        summary: `Synced to Hevy folder "${BRAND.hevyDefaultFolderTitle}": ${targetRoutineTitle}`,
+        previousRoutineBody: {
+          title: plan.hevyPostRoutinePayload.routine.title,
+          notes: plan.hevyPostRoutinePayload.routine.notes ?? null,
+          exercises: plan.hevyPostRoutinePayload.routine.exercises
+        },
+        createdAtIso: nowIso
+      };
+      await store.saveRoutineSnapshot(backupSnapshot);
+    }
 
     const rulesByTemplateId: Record<string, ExerciseProgressionRule> = {};
     plan.hevyPostRoutinePayload.routine.exercises.forEach((ex, idx) => {
@@ -160,11 +252,10 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    const nowIso = new Date().toISOString();
     await store.saveManagedRoutine({
-      hevyRoutineId: created.id,
+      hevyRoutineId: targetRoutineId,
       hevyUserId: resolved.hevyUserId,
-      routineTitle: created.title,
+      routineTitle: targetRoutineTitle,
       gymProfileId: gym.id,
       sourceUrl: extract.sourceUrl,
       currentRoutineBody: plan.hevyPostRoutinePayload.routine,
@@ -172,32 +263,22 @@ export async function POST(req: NextRequest) {
       updatedAtIso: nowIso
     });
 
-    await store.saveRoutineSnapshot({
-      snapshotId: `snap-${randomUUID().slice(0, 8)}`,
-      hevyRoutineId: created.id,
-      hevyUserId: resolved.hevyUserId,
-      reason: "initial_sync",
-      summary: `Synced to Hevy folder "${BRAND.hevyDefaultFolderTitle}": ${created.title}`,
-      previousRoutineBody: {
-        title: plan.hevyPostRoutinePayload.routine.title,
-        notes: plan.hevyPostRoutinePayload.routine.notes ?? null,
-        exercises: plan.hevyPostRoutinePayload.routine.exercises
-      },
-      createdAtIso: nowIso
-    });
-
     return NextResponse.json({
       ok: true,
       mode: "live_hevy",
-      routineId: created.id,
-      routineTitle: created.title,
+      replacedExistingSlot: Boolean(replaceRoutineId),
+      routineId: targetRoutineId,
+      routineTitle: targetRoutineTitle,
       folderTitle: BRAND.hevyDefaultFolderTitle,
       mintedCustomExercises: mintedTitles,
       autoFallbackTriggered,
+      backupSnapshot,
       hevyDeepLink: BRAND.hevyDeepLinkUri,
-      message: autoFallbackTriggered
-        ? `Synced to Hevy folder [${BRAND.hevyDefaultFolderTitle}]! (Free-tier 7-custom-exercise limit reached — automatically mapped extra custom lift to closest native Hevy template + pinned cue note.)`
-        : `Synced to Hevy folder [${BRAND.hevyDefaultFolderTitle}] — Open Hevy to Train!`
+      message: replaceRoutineId
+        ? `Updated routine slot in Hevy ("${targetRoutineTitle}") & saved 1-Tap Undo backup of the previous routine — Open Hevy to Train!`
+        : autoFallbackTriggered
+          ? `Synced to Hevy folder [${BRAND.hevyDefaultFolderTitle}]! (Free-tier 7-custom-exercise limit reached — automatically mapped extra custom lift to closest native Hevy template + pinned cue note.)`
+          : `Synced to Hevy folder [${BRAND.hevyDefaultFolderTitle}] — Open Hevy to Train!`
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to sync routine to Hevy.";

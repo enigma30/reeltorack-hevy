@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { PutRoutinesRequestSchema } from "@reeltorack/shared";
 import {
   getAuthenticatedSession,
   getStore,
@@ -7,39 +8,62 @@ import {
 
 export async function POST(req: NextRequest) {
   try {
-    const { snapshotId } = (await req.json()) as { snapshotId?: string };
-    if (!snapshotId) {
-      return NextResponse.json({ error: "Missing snapshotId." }, { status: 400 });
-    }
+    const body = (await req.json()) as {
+      snapshotId?: string;
+      directSnapshot?: {
+        hevyRoutineId: string;
+        previousRoutineBody: unknown;
+      };
+    };
 
     const store = getStore();
-    const snapshot = await store.getRoutineSnapshot(snapshotId);
-    if (!snapshot) {
+    let hevyRoutineId: string | null = null;
+    let previousRoutineBody: ReturnType<typeof PutRoutinesRequestSchema.parse>["routine"] | null =
+      null;
+
+    if (body.snapshotId) {
+      const found = await store.getRoutineSnapshot(body.snapshotId);
+      if (found) {
+        hevyRoutineId = found.hevyRoutineId;
+        previousRoutineBody = found.previousRoutineBody;
+      }
+    }
+
+    // Fallback to browser-persisted localStorage backup snapshot (survives Cloud Run scale-to-zero restarts!)
+    if ((!hevyRoutineId || !previousRoutineBody) && body.directSnapshot?.hevyRoutineId) {
+      hevyRoutineId = body.directSnapshot.hevyRoutineId;
+      previousRoutineBody = PutRoutinesRequestSchema.parse({
+        routine: body.directSnapshot.previousRoutineBody
+      }).routine;
+    }
+
+    if (!hevyRoutineId || !previousRoutineBody) {
       return NextResponse.json({ error: "Snapshot not found." }, { status: 404 });
     }
 
     const session = await getAuthenticatedSession();
     const resolved = await resolveHevyClientForUser(session?.hevyUserId);
 
-    if (resolved && !snapshot.hevyRoutineId.startsWith("sandbox-routine-")) {
-      await resolved.client.updateRoutine(snapshot.hevyRoutineId, {
-        routine: snapshot.previousRoutineBody
+    if (resolved && !hevyRoutineId.startsWith("sandbox-routine-")) {
+      await resolved.client.updateRoutine(hevyRoutineId, {
+        routine: previousRoutineBody
       });
     }
 
-    const managed = await store.getManagedRoutine(snapshot.hevyRoutineId);
+    const managed = await store.getManagedRoutine(hevyRoutineId);
     if (managed) {
       await store.saveManagedRoutine({
         ...managed,
-        currentRoutineBody: snapshot.previousRoutineBody,
+        routineTitle: previousRoutineBody.title,
+        currentRoutineBody: previousRoutineBody,
         updatedAtIso: new Date().toISOString()
       });
     }
 
     return NextResponse.json({
       ok: true,
-      restoredRoutineId: snapshot.hevyRoutineId,
-      summary: `Restored "${snapshot.previousRoutineBody.title}" to pre-update state.`
+      restoredRoutineId: hevyRoutineId,
+      summary: `Restored "${previousRoutineBody.title}" in Hevy via PUT /v1/routines/${hevyRoutineId}!`
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to restore snapshot.";

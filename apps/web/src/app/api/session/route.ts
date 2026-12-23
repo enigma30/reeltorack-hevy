@@ -16,12 +16,21 @@ export async function GET() {
   const ownerId = resolved?.hevyUserId ?? "demo-sandbox-user";
   const usage = await store.getDailyUsage(todayUtcDateKey(), resolved?.hevyUserId);
 
-  const [savedGyms, managedRoutines, snapshots, webhookReceipts] = await Promise.all([
-    store.listGymProfiles(ownerId),
-    store.listManagedRoutines(ownerId),
-    store.listRoutineSnapshots(ownerId),
-    store.listWebhookReceipts(ownerId)
-  ]);
+  const [savedGyms, managedRoutines, snapshots, webhookReceipts, liveRoutines] =
+    await Promise.all([
+      store.listGymProfiles(ownerId),
+      store.listManagedRoutines(ownerId),
+      store.listRoutineSnapshots(ownerId),
+      store.listWebhookReceipts(ownerId),
+      resolved ? resolved.client.listRoutines(1).catch(() => []) : Promise.resolve([])
+    ]);
+
+  const existingHevyRoutines = liveRoutines.map((r) => ({
+    id: r.id,
+    title: r.title,
+    exerciseCount: r.exercises.length,
+    updatedAt: r.updated_at ?? null
+  }));
 
   return NextResponse.json({
     connected: Boolean(resolved),
@@ -44,6 +53,7 @@ export async function GET() {
       remainingUserCalls: Math.max(0, limits.maxDailyUserCalls - usage.userServerCalls)
     },
     gyms: [...GYM_PRESETS, ...savedGyms],
+    existingHevyRoutines,
     managedRoutines,
     snapshots,
     webhookReceipts
