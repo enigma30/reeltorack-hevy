@@ -6,11 +6,11 @@ export const HEVY_API_BASE_URL = "https://api.hevyapp.com";
 
 export const HevyTokenResponseSchema = z.object({
   access_token: z.string().min(1),
-  token_type: z.string().default("Bearer"),
-  expires_in: z.number().int().positive().default(3600),
-  refresh_token: z.string().min(1),
-  user_id: z.string().min(1),
-  username: z.string().optional(),
+  token_type: z.string().optional().default("Bearer"),
+  expires_in: z.coerce.number().int().positive().optional().default(3600),
+  refresh_token: z.string().nullable().optional().transform((v) => v ?? ""),
+  user_id: z.coerce.string().min(1),
+  username: z.string().nullable().optional().transform((v) => v ?? undefined),
   profile_pic: z.string().nullable().optional()
 });
 export type HevyTokenResponse = z.infer<typeof HevyTokenResponseSchema>;
@@ -33,23 +33,43 @@ export async function exchangeHevyAuthCode(
     code: string;
     clientId: string;
     clientSecret: string;
-    redirectUri: string;
+    redirectUri?: string;
   },
   fetchImpl: typeof fetch = fetch
 ): Promise<HevyTokenResponse> {
-  const form = new URLSearchParams({
+  const baseFields: Record<string, string> = {
     grant_type: "authorization_code",
     code: params.code,
     client_id: params.clientId,
-    client_secret: params.clientSecret,
-    redirect_uri: params.redirectUri
-  });
+    client_secret: params.clientSecret
+  };
+  if (params.redirectUri) {
+    baseFields.redirect_uri = params.redirectUri;
+  }
 
-  const res = await fetchImpl(HEVY_OAUTH_TOKEN_URL, {
+  let res = await fetchImpl(HEVY_OAUTH_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: form.toString()
+    body: new URLSearchParams(baseFields).toString()
   });
+
+  // Per developers.hevy.com/authentication curl docs, retry without redirect_uri if rejected on 400
+  if (!res.ok && res.status === 400 && params.redirectUri) {
+    const withoutRedirect = new URLSearchParams({
+      grant_type: "authorization_code",
+      code: params.code,
+      client_id: params.clientId,
+      client_secret: params.clientSecret
+    });
+    const retryRes = await fetchImpl(HEVY_OAUTH_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: withoutRedirect.toString()
+    });
+    if (retryRes.ok) {
+      res = retryRes;
+    }
+  }
 
   if (!res.ok) {
     const bodyText = await res.text().catch(() => "");

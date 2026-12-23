@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   decryptSecret,
   encryptSecret,
+  FirestoreRestReelToRackStore,
   InMemoryReelToRackStore,
+  ResilientReelToRackStore,
   signSessionCookie,
   verifySessionCookie
 } from "../src/index.js";
@@ -49,5 +51,31 @@ describe("@reeltorack/storage encryption, URL cache & rtr_* isolation", () => {
     const checkU42 = await store.getDailyUsage("2026-12-22", "u-42");
     expect(checkU42.globalServerCalls).toBe(2);
     expect(checkU42.userServerCalls).toBe(1);
+  });
+
+  it("ResilientReelToRackStore falls back cleanly when Cloud Firestore API is disabled (403)", async () => {
+    const failingFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ error: { status: "PERMISSION_DENIED", message: "SERVICE_DISABLED" } }), {
+        status: 403
+      });
+    const primary = new FirestoreRestReelToRackStore("gen-lang-client-0724125144", key, failingFetch);
+    const resilient = new ResilientReelToRackStore(primary, key);
+
+    await expect(
+      resilient.saveHevyTokens({
+        hevyUserId: "u-resilient",
+        accessToken: "tok_ok",
+        refreshToken: "ref_ok",
+        expiresAtMs: Date.now() + 3600_000,
+        username: "mitali_lifts",
+        profilePic: null,
+        reeltorackFolderId: null,
+        updatedAtIso: new Date().toISOString()
+      })
+    ).resolves.toBeUndefined();
+
+    const loaded = await resilient.getHevyTokens("u-resilient");
+    expect(loaded?.accessToken).toBe("tok_ok");
+    expect(loaded?.username).toBe("mitali_lifts");
   });
 });

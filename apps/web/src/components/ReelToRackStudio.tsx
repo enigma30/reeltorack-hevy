@@ -143,6 +143,10 @@ export function ReelToRackStudio(props: {
       setErrorBanner(
         "HEVY_CLIENT_ID / HEVY_CLIENT_SECRET are not in .env.local yet. Add them to enable live OAuth login (Preview Sandbox works right away!)."
       );
+    } else if (hevyStatus === "token_exchange_failed" || hevyStatus === "oauth_state_error") {
+      setErrorBanner(
+        "Hevy OAuth authorization expired or could not complete. Click 'Connect with Hevy (OAuth)' in the top-right corner to sign in again."
+      );
     }
   }, [refreshSession]);
 

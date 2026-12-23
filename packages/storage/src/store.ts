@@ -57,7 +57,7 @@ export interface DailyUsageSnapshot {
 }
 
 export interface ReelToRackStore {
-  readonly backendKind: "memory" | "firestore_rest";
+  readonly backendKind: "memory" | "firestore_rest" | "resilient_hybrid";
   // OAuth Tokens (rtr_hevy_tokens)
   saveHevyTokens(record: StoredHevyTokenRecord): Promise<void>;
   getHevyTokens(hevyUserId: string): Promise<StoredHevyTokenRecord | null>;
@@ -550,5 +550,225 @@ export class FirestoreRestReelToRackStore implements ReelToRackStore {
       hevyUserId
     );
     return list.sort((a, b) => b.processedAtIso.localeCompare(a.processedAtIso));
+  }
+}
+
+/**
+ * Resilient Hybrid Store:
+ * Uses Cloud Firestore (rtr_*) when enabled & reachable, and transparently falls back
+ * to encrypted In-Memory storage (with a 5-minute circuit breaker) when Cloud Firestore API
+ * is disabled or not yet provisioned on the GCP project — guaranteeing OAuth & compilation never fail.
+ */
+export class ResilientReelToRackStore implements ReelToRackStore {
+  readonly backendKind = "resilient_hybrid" as const;
+  private readonly fallback: InMemoryReelToRackStore;
+  private firestoreCircuitOpenUntilMs = 0;
+
+  constructor(
+    private readonly primary: FirestoreRestReelToRackStore,
+    encryptionKey: string
+  ) {
+    this.fallback = new InMemoryReelToRackStore(encryptionKey);
+  }
+
+  private async tryPrimary<T>(
+    writeMirror: (() => Promise<void>) | null,
+    primaryOp: () => Promise<T>,
+    fallbackOp: () => Promise<T>
+  ): Promise<T> {
+    if (writeMirror) {
+      await writeMirror();
+    }
+    if (Date.now() < this.firestoreCircuitOpenUntilMs) {
+      return fallbackOp();
+    }
+    try {
+      return await primaryOp();
+    } catch {
+      this.firestoreCircuitOpenUntilMs = Date.now() + 5 * 60_000;
+      return fallbackOp();
+    }
+  }
+
+  async saveHevyTokens(record: StoredHevyTokenRecord): Promise<void> {
+    await this.tryPrimary(
+      () => this.fallback.saveHevyTokens(record),
+      () => this.primary.saveHevyTokens(record),
+      async () => undefined
+    );
+  }
+
+  async getHevyTokens(hevyUserId: string): Promise<StoredHevyTokenRecord | null> {
+    const mem = await this.fallback.getHevyTokens(hevyUserId);
+    const remote = await this.tryPrimary(
+      null,
+      () => this.primary.getHevyTokens(hevyUserId),
+      async () => null
+    );
+    if (remote) {
+      await this.fallback.saveHevyTokens(remote);
+      return remote;
+    }
+    return mem;
+  }
+
+  async deleteHevyTokens(hevyUserId: string): Promise<void> {
+    await this.tryPrimary(
+      () => this.fallback.deleteHevyTokens(hevyUserId),
+      () => this.primary.deleteHevyTokens(hevyUserId),
+      async () => undefined
+    );
+  }
+
+  async getCachedVideoExtract(normalizedUrl: string): Promise<VideoWorkoutExtract | null> {
+    const mem = await this.fallback.getCachedVideoExtract(normalizedUrl);
+    if (mem) return mem;
+    const remote = await this.tryPrimary(
+      null,
+      () => this.primary.getCachedVideoExtract(normalizedUrl),
+      async () => null
+    );
+    if (remote) await this.fallback.setCachedVideoExtract(normalizedUrl, remote);
+    return remote;
+  }
+
+  async setCachedVideoExtract(
+    normalizedUrl: string,
+    extract: VideoWorkoutExtract
+  ): Promise<void> {
+    await this.tryPrimary(
+      () => this.fallback.setCachedVideoExtract(normalizedUrl, extract),
+      () => this.primary.setCachedVideoExtract(normalizedUrl, extract),
+      async () => undefined
+    );
+  }
+
+  async getDailyUsage(
+    dateKey: string,
+    hevyUserId?: string | null
+  ): Promise<DailyUsageSnapshot> {
+    return this.tryPrimary(
+      null,
+      () => this.primary.getDailyUsage(dateKey, hevyUserId),
+      () => this.fallback.getDailyUsage(dateKey, hevyUserId)
+    );
+  }
+
+  async incrementDailyUsage(
+    dateKey: string,
+    hevyUserId?: string | null
+  ): Promise<DailyUsageSnapshot> {
+    const localNext = await this.fallback.incrementDailyUsage(dateKey, hevyUserId);
+    return this.tryPrimary(
+      null,
+      () => this.primary.incrementDailyUsage(dateKey, hevyUserId),
+      async () => localNext
+    );
+  }
+
+  async saveGymProfile(ownerId: string, gym: GymProfile): Promise<void> {
+    await this.tryPrimary(
+      () => this.fallback.saveGymProfile(ownerId, gym),
+      () => this.primary.saveGymProfile(ownerId, gym),
+      async () => undefined
+    );
+  }
+
+  async listGymProfiles(ownerId: string): Promise<GymProfile[]> {
+    return this.tryPrimary(
+      null,
+      async () => {
+        const remote = await this.primary.listGymProfiles(ownerId);
+        return remote.length > 0 ? remote : this.fallback.listGymProfiles(ownerId);
+      },
+      () => this.fallback.listGymProfiles(ownerId)
+    );
+  }
+
+  async saveManagedRoutine(record: ManagedRoutineRecord): Promise<void> {
+    await this.tryPrimary(
+      () => this.fallback.saveManagedRoutine(record),
+      () => this.primary.saveManagedRoutine(record),
+      async () => undefined
+    );
+  }
+
+  async listManagedRoutines(hevyUserId: string): Promise<ManagedRoutineRecord[]> {
+    return this.tryPrimary(
+      null,
+      async () => {
+        const remote = await this.primary.listManagedRoutines(hevyUserId);
+        return remote.length > 0 ? remote : this.fallback.listManagedRoutines(hevyUserId);
+      },
+      () => this.fallback.listManagedRoutines(hevyUserId)
+    );
+  }
+
+  async getManagedRoutine(hevyRoutineId: string): Promise<ManagedRoutineRecord | null> {
+    const mem = await this.fallback.getManagedRoutine(hevyRoutineId);
+    const remote = await this.tryPrimary(
+      null,
+      () => this.primary.getManagedRoutine(hevyRoutineId),
+      async () => null
+    );
+    return remote ?? mem;
+  }
+
+  async saveRoutineSnapshot(snapshot: RoutineSnapshotRecord): Promise<void> {
+    await this.tryPrimary(
+      () => this.fallback.saveRoutineSnapshot(snapshot),
+      () => this.primary.saveRoutineSnapshot(snapshot),
+      async () => undefined
+    );
+  }
+
+  async listRoutineSnapshots(hevyUserId: string): Promise<RoutineSnapshotRecord[]> {
+    return this.tryPrimary(
+      null,
+      async () => {
+        const remote = await this.primary.listRoutineSnapshots(hevyUserId);
+        return remote.length > 0 ? remote : this.fallback.listRoutineSnapshots(hevyUserId);
+      },
+      () => this.fallback.listRoutineSnapshots(hevyUserId)
+    );
+  }
+
+  async getRoutineSnapshot(snapshotId: string): Promise<RoutineSnapshotRecord | null> {
+    const mem = await this.fallback.getRoutineSnapshot(snapshotId);
+    const remote = await this.tryPrimary(
+      null,
+      () => this.primary.getRoutineSnapshot(snapshotId),
+      async () => null
+    );
+    return remote ?? mem;
+  }
+
+  async getWebhookReceipt(workoutId: string): Promise<WebhookReceiptRecord | null> {
+    const mem = await this.fallback.getWebhookReceipt(workoutId);
+    const remote = await this.tryPrimary(
+      null,
+      () => this.primary.getWebhookReceipt(workoutId),
+      async () => null
+    );
+    return remote ?? mem;
+  }
+
+  async saveWebhookReceipt(receipt: WebhookReceiptRecord): Promise<void> {
+    await this.tryPrimary(
+      () => this.fallback.saveWebhookReceipt(receipt),
+      () => this.primary.saveWebhookReceipt(receipt),
+      async () => undefined
+    );
+  }
+
+  async listWebhookReceipts(hevyUserId: string): Promise<WebhookReceiptRecord[]> {
+    return this.tryPrimary(
+      null,
+      async () => {
+        const remote = await this.primary.listWebhookReceipts(hevyUserId);
+        return remote.length > 0 ? remote : this.fallback.listWebhookReceipts(hevyUserId);
+      },
+      () => this.fallback.listWebhookReceipts(hevyUserId)
+    );
   }
 }

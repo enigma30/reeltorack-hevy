@@ -9,15 +9,19 @@ import {
   refreshHevyAccessToken
 } from "@reeltorack/hevy-client";
 import {
+  decryptSecret,
+  encryptSecret,
   FirestoreRestReelToRackStore,
   InMemoryReelToRackStore,
   ReelToRackStore,
+  ResilientReelToRackStore,
   signSessionCookie,
   StoredHevyTokenRecord,
   verifySessionCookie
 } from "@reeltorack/storage";
 
 export const SESSION_COOKIE_NAME = "rtr_session";
+export const HEVY_VAULT_COOKIE_NAME = "rtr_hevy_vault";
 export const OAUTH_STATE_COOKIE_NAME = "rtr_oauth_state";
 
 export type SessionPayload = {
@@ -45,15 +49,30 @@ export function getStore(): ReelToRackStore {
   }
   const projectId = process.env.GOOGLE_CLOUD_PROJECT?.trim();
   const isCloudRun = Boolean(process.env.K_SERVICE || process.env.USE_FIRESTORE_REST === "true");
+  const encKey = getEncryptionKey();
   if (isCloudRun && projectId) {
-    globalThis.__rtrStoreSingleton = new FirestoreRestReelToRackStore(
-      projectId,
-      getEncryptionKey()
-    );
+    const primary = new FirestoreRestReelToRackStore(projectId, encKey);
+    globalThis.__rtrStoreSingleton = new ResilientReelToRackStore(primary, encKey);
   } else {
-    globalThis.__rtrStoreSingleton = new InMemoryReelToRackStore(getEncryptionKey());
+    globalThis.__rtrStoreSingleton = new InMemoryReelToRackStore(encKey);
   }
   return globalThis.__rtrStoreSingleton;
+}
+
+export function encryptVaultCookieValue(record: StoredHevyTokenRecord): string {
+  return encryptSecret(JSON.stringify(record), getEncryptionKey());
+}
+
+export async function readEncryptedVaultCookie(): Promise<StoredHevyTokenRecord | null> {
+  try {
+    const jar = await cookies();
+    const raw = jar.get(HEVY_VAULT_COOKIE_NAME)?.value;
+    if (!raw) return null;
+    const json = decryptSecret(raw, getEncryptionKey());
+    return JSON.parse(json) as StoredHevyTokenRecord;
+  } catch {
+    return null;
+  }
 }
 
 export function getCostShieldLimits(): CostShieldLimits {
@@ -116,6 +135,14 @@ export async function resolveHevyClientForUser(hevyUserId?: string | null): Prom
   const store = getStore();
   if (hevyUserId) {
     let record = await store.getHevyTokens(hevyUserId);
+    if (!record) {
+      // Re-hydrate seamlessly across scale-to-zero Cloud Run restarts via AES-256-GCM HttpOnly vault cookie!
+      const fromVault = await readEncryptedVaultCookie();
+      if (fromVault && fromVault.hevyUserId === hevyUserId) {
+        await store.saveHevyTokens(fromVault);
+        record = fromVault;
+      }
+    }
     if (record) {
       const clientId = process.env.HEVY_CLIENT_ID?.trim();
       const clientSecret = process.env.HEVY_CLIENT_SECRET?.trim();

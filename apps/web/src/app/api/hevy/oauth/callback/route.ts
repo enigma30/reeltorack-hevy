@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { exchangeHevyAuthCode } from "@reeltorack/hevy-client";
 import {
   createSignedSessionValue,
+  encryptVaultCookieValue,
   getPublicOrigin,
   getStore,
+  HEVY_VAULT_COOKIE_NAME,
   OAUTH_STATE_COOKIE_NAME,
   SESSION_COOKIE_NAME
 } from "@/lib/server-env";
@@ -37,8 +39,7 @@ export async function GET(req: NextRequest) {
 
     const store = getStore();
     const username = tokenRes.username || `hevy_${tokenRes.user_id.slice(0, 6)}`;
-
-    await store.saveHevyTokens({
+    const tokenRecord = {
       hevyUserId: tokenRes.user_id,
       accessToken: tokenRes.access_token,
       refreshToken: tokenRes.refresh_token,
@@ -47,23 +48,35 @@ export async function GET(req: NextRequest) {
       profilePic: tokenRes.profile_pic ?? null,
       reeltorackFolderId: null,
       updatedAtIso: new Date().toISOString()
-    });
+    };
+
+    await store.saveHevyTokens(tokenRecord);
+
+    const isSecure = origin.startsWith("https://");
+    const cookieOpts = {
+      httpOnly: true,
+      sameSite: "lax" as const,
+      secure: isSecure,
+      path: "/",
+      maxAge: 60 * 60 * 24 * 30
+    };
 
     const res = NextResponse.redirect(new URL("/?hevy=connected", origin));
     res.cookies.delete(OAUTH_STATE_COOKIE_NAME);
     res.cookies.set(
       SESSION_COOKIE_NAME,
       createSignedSessionValue({ hevyUserId: tokenRes.user_id, username }),
-      {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: origin.startsWith("https://"),
-        path: "/",
-        maxAge: 60 * 60 * 24 * 30
-      }
+      cookieOpts
+    );
+    res.cookies.set(
+      HEVY_VAULT_COOKIE_NAME,
+      encryptVaultCookieValue(tokenRecord),
+      cookieOpts
     );
     return res;
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "unknown_callback_error";
+    console.error("[hevy-oauth-callback] failed:", msg.slice(0, 240));
     return NextResponse.redirect(new URL("/?hevy=token_exchange_failed", origin));
   }
 }
