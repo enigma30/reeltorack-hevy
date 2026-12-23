@@ -2,22 +2,38 @@
   "expo": {
     "name": "ReelToRack for Hevy",
     "slug": "reeltorack-hevy",
-    "version": "0.1.0",
+    "owner": "another-engineer",
+    "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "scheme": "reeltorack",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.reeltorack.hevy",
       "infoPlist": {
-        "NSCameraUsageDescription": "Record a 15-second walkthrough of your gym to adapt Hevy routines to your available equipment.",
-        "NSPhotoLibraryUsageDescription": "Select saved Instagram Reel or workout clips to compile into Hevy routines.",
-        "LSApplicationQueriesSchemes": ["hevy"]
+        "NSCameraUsageDescription": "Capture your gym equipment so ReelToRack adapts Hevy routines to your available weights and machines.",
+        "NSPhotoLibraryUsageDescription": "Select saved workout videos or gym walkthrough clips to compile into Hevy routines.",
+        "LSApplicationQueriesSchemes": [
+          "hevy"
+        ]
       }
     },
     "android": {
       "package": "com.reeltorack.hevy",
-      "permissions": ["CAMERA", "READ_MEDIA_VIDEO"]
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#1D7AFC"
+      },
+      "permissions": [
+        "CAMERA",
+        "READ_MEDIA_VIDEO"
+      ]
+    },
+    "extra": {
+      "eas": {
+        "projectId": "8e5a041a-7906-4650-8420-2051ea67100d"
+      }
     }
   }
 }

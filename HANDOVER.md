@@ -6,9 +6,10 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-23T15:01:00-08:00`
-- **Active Phase:** **Production Live (`T-000`..`T-022` + Google Play Console App `com.reeltorack.hevy` Configured)**
+- **Last Updated:** `2026-12-23T15:31:00-08:00`
+- **Active Phase:** **Production Live (`T-000`..`T-022` + Expo SDK 58 Android Verified + Play Console App `com.reeltorack.hevy` Configured)**
 - **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app`
+- **EAS Project:** `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`)
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
 - **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, optionally set a server `GEMINI_API_KEY` (or use BYOK in the top bar), and run a live mobile Hevy routine sync.
 
@@ -53,6 +54,11 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-23 15:31 PST` — Session #13 (Expo SDK 58 Mobile Upgrade, EAS Linking & Live macOS Android Emulator Verification)
+- Upgraded `mobile-expo` (`com.reeltorack.hevy`) to Expo SDK 58 (`~58.1.5`, React `19.3.0`, React Native `0.88.2`, `react-native-safe-area-context`), linked to EAS project `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`), added `index.js`, `tsconfig.json`, `eas.json` (`development`, `preview` APK, `production` AAB), and `./assets/icon.png`.
+- Redesigned `mobile-expo/App.tsx` to connect directly to the production Cloud Run API (`https://reeltorack-hevy-544992690643.us-central1.run.app`) with the neutral Hevy/Strong Light (`#F4F5F7` / `#FFFFFF`) & Graphite Dark (`#121214` / `#1A1B1F`) palette + Hevy Blue (`#1D7AFC`) accents, supporting 3 native tabs (`Build` from Video/Reel + 30/45/60-min `Plan for My Gym` + inline Routine Name editing, `Gyms` roster add/rename + camera/video scan, and `Activity` +1 rep stack progression + 1-Tap Snapshot Restore).
+- Booted local macOS Apple Silicon Android 14 AVD `sfsg_api34` (`emulator-5554`), launched the app in Expo Go (`58.0.7`), verified all 4 mobile CUJs against live Cloud Run with `0` runtime errors, `tsc --noEmit` (`0` errors), and `expo-doctor` (`20/20` checks passed).
 
 ### `2026-12-23 15:01 PST` — Session #12 (Live `/privacy` Policy & Google Play Console App `com.reeltorack.hevy` Setup)
 - Added and deployed live `/privacy` & `#data-deletion` page (`apps/web/src/app/privacy/page.tsx`, `reeltorack-hevy-00012-qgk`), staged Play Store graphic assets in `docs/play-store/`, created `ReelToRack for Hevy` (`com.reeltorack.hevy`) in Google Play Console, saved the Main Store Listing text + Store Settings, and completed all 10 of 10 App Content policy declarations (leaving release tracks unstarted until ready).

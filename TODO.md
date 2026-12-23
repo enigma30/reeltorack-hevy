@@ -90,9 +90,9 @@
 - [x] **`T-018` Build Surface 3: `Webhook Progression & Snapshot Undo`**
   - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`
   - **Verified:** `pnpm build:web`
-- [x] **`T-018b` Scaffold Cross-Platform Expo iOS & Android App (`mobile-expo`)**
-  - **Files:** `mobile-expo/{package.json,app.json,App.tsx}`
-  - **Verified:** Configured with iOS/Android camera/photo permissions and `hevy://` deep-link handoff.
+- [x] **`T-018b` Upgrade & Verify Cross-Platform Expo SDK 58 iOS & Android App (`mobile-expo`)**
+  - **Files:** `mobile-expo/{package.json,app.json,eas.json,tsconfig.json,index.js,App.tsx,assets/icon.png}`
+  - **Verified:** `cd mobile-expo && npm run typecheck && npx @expo/agent-cli doctor` (`20/20` checks passed) + live Android 14 AVD (`sfsg_api34` / `emulator-5554`) end-to-end CUJ verification against production Cloud Run.
 
 ---
 
