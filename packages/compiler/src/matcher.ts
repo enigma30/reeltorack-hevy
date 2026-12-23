@@ -356,11 +356,19 @@ export function matchMovementToCatalog(
     return true;
   });
   if (exactExisting) {
+    const officialFallback = exactExisting.is_custom
+      ? (catalog.find(
+          (t) =>
+            !t.is_custom &&
+            t.primary_muscle_group === movement.primaryMuscle &&
+            !options?.excludeFallbackTemplateIds?.has(t.id)
+        ) ?? exactExisting)
+      : exactExisting;
     return {
       isNativeMatch: true,
       score: 1.0,
       bestTemplate: exactExisting,
-      fallbackNativeTemplate: exactExisting,
+      fallbackNativeTemplate: officialFallback,
       customDraft
     };
   }

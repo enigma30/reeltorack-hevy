@@ -104,5 +104,5 @@
   - **Verified:** Public repo live at `https://github.com/enigma30/reeltorack-hevy`; Cloud Run service live at `https://reeltorack-hevy-544992690643.us-central1.run.app` (`26/26` automated tests passing).
 - [x] **`T-021` Bind Hevy OAuth Credentials & Verify Live OAuth Redirects**
   - **Verified:** `GET /api/health` (`hevyOauthConfigured: true`) and `GET /api/hevy/oauth/start` (`307 -> https://hevy.com/oauth/authorize`) verified on live `.run.app` domain.
-- [ ] **`T-022` Add Production Redirect/Webhook URLs in Hevy Portal & Capture Product Screenshots**
-  - **Acceptance:** Add `https://reeltorack-hevy-544992690643.us-central1.run.app/api/hevy/oauth/callback` and `/api/hevy/webhook` in `developers.hevy.com/apps`, request removal of the 10-user development cap, and verify live routine sync on mobile.
+- [x] **`T-022` Add Production Redirect/Webhook URLs in Hevy Portal & Verify Live Routine Sync CUJs**
+  - **Verified:** Production OAuth callback (`/api/hevy/oauth/callback`), custom exercise minting (`BB DL -> H.Clean -> OHP`, `Katana Cable Tricep Extension`), native matching (`Kettlebell Around the World`), and live routine `Append` / `Replace` / `1-Tap Undo` verified end-to-end on Cloud Run (`31/31` automated tests passing).

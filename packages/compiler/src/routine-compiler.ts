@@ -111,6 +111,7 @@ export function formatShortRoutineTitle(
     .replace(/#[A-Za-z0-9_]+/g, "")
     .replace(/\[[^\]]*\]/g, "")
     .replace(/\([^)]*\)/g, "")
+    .replace(/\b\d+\s*[x×]\s*\d+(?:\s*[-–]\s*\d+)?\b/gi, "")
     .replace(/^(Science-Based|Saved IG Reel:|Uploaded Reel:|YouTube Short:)\s*/i, "")
     .replace(/\b(Workout|Exercise Demo|Demo|Tutorial|Breakdown|Routine|Explained)\b/gi, "")
     .replace(/\bKettlebell\b/gi, "KB")

@@ -73,6 +73,7 @@ textarea {
 /* Top Navigation Bar */
 .top-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -90,7 +91,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0;
+  flex-shrink: 0;
 }
 
 .brand-logo {
@@ -173,6 +174,13 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+}
+
+.select-control.gym-header-select {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Mobile Fixed Bottom Tab Bar */
