@@ -6,8 +6,8 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-23T14:32:00-08:00`
-- **Active Phase:** **Production Live (`T-000`..`T-022` — Clean Athletic Light/Dark Theme, Gym Planner & Live Camera Scanner)**
+- **Last Updated:** `2026-12-23T15:01:00-08:00`
+- **Active Phase:** **Production Live (`T-000`..`T-022` + Google Play Console App `com.reeltorack.hevy` Configured)**
 - **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app`
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
 - **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, optionally set a server `GEMINI_API_KEY` (or use BYOK in the top bar), and run a live mobile Hevy routine sync.
@@ -53,6 +53,9 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-23 15:01 PST` — Session #12 (Live `/privacy` Policy & Google Play Console App `com.reeltorack.hevy` Setup)
+- Added and deployed live `/privacy` & `#data-deletion` page (`apps/web/src/app/privacy/page.tsx`, `reeltorack-hevy-00012-qgk`), staged Play Store graphic assets in `docs/play-store/`, created `ReelToRack for Hevy` (`com.reeltorack.hevy`) in Google Play Console, saved the Main Store Listing text + Store Settings, and completed all 10 of 10 App Content policy declarations (leaving release tracks unstarted until ready).
 
 ### `2026-12-23 14:32 PST` — Session #11 (Hevy-Inspired Neutral Light/Dark Palette, Live Routine/Gym Renaming, Camera Scan & Gym Planner)
 - Replaced neon lime/teal dark palette with a clean, neutral athletic design system modeled after Hevy & Strong: crisp Studio Light (`#F4F5F7` / `#FFFFFF`) and matte Graphite Dark (`#121214` / `#1A1B1F`) modes with a single disciplined Hevy Blue (`#1D7AFC`) action accent and header theme switcher.
