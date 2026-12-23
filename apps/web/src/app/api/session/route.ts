@@ -1,0 +1,51 @@
+import { NextResponse } from "next/server";
+import { GYM_PRESETS } from "@reeltorack/shared";
+import { todayUtcDateKey } from "@reeltorack/storage";
+import {
+  getAuthenticatedSession,
+  getCostShieldLimits,
+  getStore,
+  resolveHevyClientForUser
+} from "@/lib/server-env";
+
+export async function GET() {
+  const store = getStore();
+  const session = await getAuthenticatedSession();
+  const resolved = await resolveHevyClientForUser(session?.hevyUserId);
+  const limits = getCostShieldLimits();
+  const ownerId = resolved?.hevyUserId ?? "demo-sandbox-user";
+  const usage = await store.getDailyUsage(todayUtcDateKey(), resolved?.hevyUserId);
+
+  const [savedGyms, managedRoutines, snapshots, webhookReceipts] = await Promise.all([
+    store.listGymProfiles(ownerId),
+    store.listManagedRoutines(ownerId),
+    store.listRoutineSnapshots(ownerId),
+    store.listWebhookReceipts(ownerId)
+  ]);
+
+  return NextResponse.json({
+    connected: Boolean(resolved),
+    authMode: resolved
+      ? resolved.tokenRecord
+        ? "hevy_oauth"
+        : "dev_api_key"
+      : "sandbox_demo",
+    hevyUserId: resolved?.hevyUserId ?? null,
+    username: resolved?.tokenRecord?.username ?? session?.username ?? null,
+    profilePic: resolved?.tokenRecord?.profilePic ?? null,
+    oauthConfigured: Boolean(
+      process.env.HEVY_CLIENT_ID?.trim() && process.env.HEVY_CLIENT_SECRET?.trim()
+    ),
+    serverGeminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    costShield: {
+      maxDailyServerCalls: limits.maxDailyServerCalls,
+      maxDailyUserCalls: limits.maxDailyUserCalls,
+      remainingGlobalCalls: Math.max(0, limits.maxDailyServerCalls - usage.globalServerCalls),
+      remainingUserCalls: Math.max(0, limits.maxDailyUserCalls - usage.userServerCalls)
+    },
+    gyms: [...GYM_PRESETS, ...savedGyms],
+    managedRoutines,
+    snapshots,
+    webhookReceipts
+  });
+}

@@ -1,0 +1,68 @@
+# HANDOVER.md — Live Agent Session Continuity & State Register
+
+> **For Incoming Engineers & AI Agents:** Read this file FIRST (`AGENTS.md` Section 1). Update it at the end of every session so the next contributor knows the exact repository and deployment state immediately.
+
+---
+
+## 1. Current Status Snapshot
+
+- **Last Updated:** `2026-12-22T18:08:00-08:00`
+- **Active Phase:** **Production Live (`T-000`..`T-021` Verified & Deployed)**
+- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app`
+- **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
+- **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, optionally set a server `GEMINI_API_KEY` (or use BYOK in the top bar), and run a live mobile Hevy routine sync.
+
+---
+
+## 2. Locked Product & Technical Decisions
+
+1. **Product Value Hierarchy:**
+   - **Primary Hero (70%):** **Workout Video / Reel / YouTube -> Playable Hevy Routine** (extracts exercises, sets, rep ranges, supersets, rest timers, and timestamped form cues injected straight into Hevy exercise `notes`).
+   - **Secondary Multiplier (30%):** **Smart Custom Exercises (`POST /v1/exercise_templates`) + "My Gym" Adaptation** (Native-First matching against Hevy's 400+ templates; Gap-Only custom exercise minting with 7-slot Free-tier protection; adaptation to user's `GymProfile` populated via 1-tap presets or a 15-second Gym Video Scan; and post-workout Webhook Double Progression across 10-lb stack / 5-lb DB jumps).
+2. **Native Hevy Handoff:** Zero in-app workout set-logger, zero rest timer, zero duplicate social feed. Routines sync directly to the user's `[ReelToRack]` folder in Hevy.
+3. **2026 Gemini 4 Video Architecture:**
+   - SDK: `@google/genai >= 3.8.0` Interactions API (`client.interactions.create`).
+   - Short videos (`<= 5 min`: YouTube Shorts, uploaded clips, 15s Gym Scans) -> `gemini-4-hydrogen` Static 1-FPS mode.
+   - Long videos (`> 5 min`: full YouTube breakdowns) -> `gemini-4-hydrogen` with `processing: "agentic"` timeline navigation (up to 88% lower video token cost).
+   - Social media login-wall resilience -> `3.5s` public metadata probe + seamless File Upload / Mobile PWA `share_target` clip upload via Gemini Files API + 3 pre-loaded interactive Sample Workouts.
+4. **Dedicated Namespace Isolation:**
+   - Firestore prefix **`rtr_*`**, localStorage key **`reeltorack_hevy_state_v1`**, and Cloud Run service **`reeltorack-hevy`** (`gen-lang-client-0724125144`, `us-central1`).
+
+---
+
+## 3. Environment Variables Checklist (`.env.example` Blueprint)
+
+```dotenv
+GOOGLE_CLOUD_PROJECT=gen-lang-client-0724125144
+FIRESTORE_PREFIX=rtr_
+GEMINI_API_KEY=
+GEMINI_MODEL_DEFAULT=gemini-4-hydrogen
+MAX_DAILY_SERVER_GEMINI_CALLS=150
+MAX_DAILY_USER_EXTRACTIONS=3
+MAX_UPLOAD_VIDEO_MB=25
+MAX_SERVER_YOUTUBE_DURATION_SEC=1200
+ACCESS_PASS_CODE=
+HEVY_CLIENT_ID=
+HEVY_CLIENT_SECRET=
+HEVY_REDIRECT_URI=http://localhost:3000/api/hevy/oauth/callback
+HEVY_WEBHOOK_SECRET=
+HEVY_DEV_API_KEY=
+TOKEN_ENCRYPTION_KEY=
+```
+
+---
+
+## 4. Session Log (Newest First)
+
+### `2026-12-22 18:08 PST` — Session #6 (Clean Standalone Product Copy & Docs Polish)
+- Scrubbed all development planning notes so all repository documentation, UI labels, environment templates, and tests present `ReelToRack for Hevy` as a clean standalone product.
+- Verified `pnpm test` (`26/26` passed), `pnpm typecheck`, `pnpm build:web`, pushed to `enigma30/reeltorack-hevy`, and updated the live Cloud Run deployment.
+
+### `2026-12-22 18:05 PST` — Session #5 (GitHub Repo Push & Live Cloud Run Deployment Complete)
+- Completed `T-020`, `T-021`: deployed `reeltorack-hevy` to Cloud Run (`gen-lang-client-0724125144`, `us-central1`, `--min-instances=0`, `--max-instances=2`, `512Mi`) and verified live OAuth `/api/hevy/oauth/start` redirects and `/api/health`.
+
+### `2026-12-22 17:47 PST` — Session #4 (Full-Stack Next.js 15 PWA, 3-Surface Studio UI & Expo Mobile)
+- Completed `T-010`..`T-019`: built Next.js 15 App Router UI, API routes, PWA `share_target`, `mobile-expo` iOS/Android companion, and standalone Cloud Run packaging.
+
+### `2026-12-22 17:36 PST` — Session #3 (Core Compiler, Progression, Hevy Client & Gemini 4 Video Packages)
+- Completed `T-003`..`T-009`: implemented `@reeltorack/compiler`, `@reeltorack/progression`, `@reeltorack/hevy-client`, `@reeltorack/storage`, and `@reeltorack/gemini-video`.

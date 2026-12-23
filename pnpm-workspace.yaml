@@ -1,0 +1,13 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+
+publicHoistPattern:
+  - "*expo-modules-autolinking*"
+  - "*expo-modules-core*"
+  - "*babel-preset-expo*"
+
+allowBuilds:
+  esbuild: true
+  sharp: true
+  protobufjs: true

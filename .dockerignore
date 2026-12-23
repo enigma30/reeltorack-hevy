@@ -1,0 +1,13 @@
+node_modules
+.git
+.gitignore
+.next
+.expo
+mobile-expo
+coverage
+*.log
+.env
+.env.*
+!.env.example
+README.md
+docs

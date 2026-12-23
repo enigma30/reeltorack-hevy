@@ -1,0 +1,21 @@
+{
+  "name": "reeltorack-hevy-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ReelToRack for Hevy — Multimodal Video/Reel-to-Hevy Routine Compiler, Smart Custom Exercise Studio & Gym-Aware Progression Agent",
+  "packageManager": "pnpm@12.23.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @reeltorack/web dev",
+    "dev:mobile": "pnpm --filter @reeltorack/mobile start",
+    "build": "pnpm -r build",
+    "build:web": "pnpm --filter @reeltorack/web build",
+    "test": "vitest run",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5",
+    "zod": "^3.24.2"
+  }
+}

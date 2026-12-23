@@ -1,0 +1,289 @@
+import {
+  BRAND,
+  CompiledExerciseSlot,
+  CompiledRoutinePlan,
+  CreateCustomExerciseRequestBody,
+  GymProfile,
+  HEVY_FREE_TIER_CUSTOM_EXERCISE_LIMIT,
+  HevyExerciseTemplate,
+  HevyRoutineExerciseWrite,
+  HevyRoutineSetWrite,
+  PostRoutinesRequestBody,
+  VideoWorkoutExtract
+} from "@reeltorack/shared";
+import { mergeTemplateCatalogs } from "./catalog-seed.js";
+import { adaptMovementForGym } from "./gym-adapter.js";
+import { matchMovementToCatalog } from "./matcher.js";
+
+const LB_TO_KG = 0.45359237;
+const KG_TO_LB = 2.20462262;
+
+export function formatVideoTimestamp(seconds: number | null | undefined): string | null {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
+  const total = Math.floor(seconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const mm = String(mins).padStart(2, "0");
+  const ss = String(secs).padStart(2, "0");
+  return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+export function resolveHardwareStepInGymUnit(
+  equipmentCategory: string,
+  specificTag: string,
+  gym: GymProfile
+): number {
+  if (specificTag === "dual_adjustable_cable" || specificTag === "lat_pulldown_station" || specificTag === "seated_row_cable") {
+    return gym.increments.cableHasAddOnMicroWeight
+      ? gym.increments.cableStackStep / 2
+      : gym.increments.cableStackStep;
+  }
+  if (equipmentCategory === "dumbbell") return gym.increments.dumbbellStep;
+  if (equipmentCategory === "barbell") return gym.increments.barbellMinPlatePair;
+  if (equipmentCategory === "machine") return gym.increments.machineStackStep;
+  return gym.unitSystem === "lb" ? 5 : 2.5;
+}
+
+function quantizePrescribedLoad(
+  prescribed: { value: number; unit: "lb" | "kg" } | null | undefined,
+  stepInGymUnit: number,
+  equipmentCategory: string,
+  gym: GymProfile
+): { value: number; unit: "lb" | "kg"; weightKg: number } | null {
+  if (!prescribed || prescribed.value <= 0) return null;
+  const rawInGymUnit =
+    prescribed.unit === gym.unitSystem
+      ? prescribed.value
+      : gym.unitSystem === "lb"
+        ? prescribed.value * KG_TO_LB
+        : prescribed.value * LB_TO_KG;
+
+  const minVal =
+    equipmentCategory === "barbell" ? (gym.unitSystem === "lb" ? 45 : 20) : stepInGymUnit;
+  const maxVal =
+    equipmentCategory === "dumbbell" && gym.increments.dumbbellMax > 0
+      ? gym.increments.dumbbellMax
+      : 2000;
+
+  let snapped = Math.round(rawInGymUnit / stepInGymUnit) * stepInGymUnit;
+  snapped = Math.max(minVal, Math.min(maxVal, Number(snapped.toFixed(2))));
+
+  const weightKg =
+    gym.unitSystem === "kg"
+      ? Number(snapped.toFixed(2))
+      : Number((snapped * LB_TO_KG).toFixed(2));
+
+  return {
+    value: snapped,
+    unit: gym.unitSystem,
+    weightKg
+  };
+}
+
+export interface CompileRoutineOptions {
+  liveTemplates?: readonly HevyExerciseTemplate[] | null;
+  isHevyPro?: boolean;
+  folderId?: number | null;
+  /** Per-slot resolution override from user UI toggle ("CUSTOM_MINT" | "NATIVE_FALLBACK") */
+  slotResolutionOverrides?: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">;
+  /** Slot indices where user clicked "Keep Original Hardware Anyway" */
+  skipGymAdaptationSlots?: readonly number[];
+  /** Map of custom exercise title (lowercase) -> created Hevy template ID after POST /v1/exercise_templates */
+  mintedCustomTemplateIds?: Record<string, string>;
+}
+
+/**
+ * Deterministic end-to-end compiler:
+ * VideoWorkoutExtract + GymProfile -> CompiledRoutinePlan (Hevy Routines + Custom Templates).
+ */
+export function compileWorkoutToHevyPlan(
+  extract: VideoWorkoutExtract,
+  gym: GymProfile,
+  options: CompileRoutineOptions = {}
+): CompiledRoutinePlan {
+  const catalog = mergeTemplateCatalogs(options.liveTemplates);
+  const existingCustomCount = catalog.filter((t) => t.is_custom).length;
+  const skipSet = new Set(options.skipGymAdaptationSlots ?? []);
+
+  let runningCustomMints = 0;
+  const slots: CompiledExerciseSlot[] = [];
+  const customPayloadsByTitle = new Map<string, CreateCustomExerciseRequestBody>();
+  const hevyExercises: HevyRoutineExerciseWrite[] = [];
+
+  const sortedMovements = [...extract.movements].sort((a, b) => a.orderIndex - b.orderIndex);
+
+  for (let i = 0; i < sortedMovements.length; i++) {
+    const rawMovement = sortedMovements[i]!;
+    const { adaptedMovement, swapApplied } = skipSet.has(i)
+      ? { adaptedMovement: rawMovement, swapApplied: null }
+      : adaptMovementForGym(rawMovement, gym);
+
+    const match = matchMovementToCatalog(adaptedMovement, catalog);
+    const userOverride = options.slotResolutionOverrides?.[i];
+
+    let resolution: "NATIVE_MATCH" | "CUSTOM_MINT" | "NATIVE_FALLBACK";
+    if (match.isNativeMatch && !userOverride) {
+      resolution = "NATIVE_MATCH";
+    } else if (userOverride) {
+      resolution = userOverride;
+    } else {
+      const withinFreeCap =
+        Boolean(options.isHevyPro) ||
+        existingCustomCount + runningCustomMints + 1 <= HEVY_FREE_TIER_CUSTOM_EXERCISE_LIMIT;
+      resolution = withinFreeCap ? "CUSTOM_MINT" : "NATIVE_FALLBACK";
+    }
+
+    if (resolution === "CUSTOM_MINT") {
+      const key = match.customDraft.exercise.title.trim().toLowerCase();
+      if (!customPayloadsByTitle.has(key)) {
+        runningCustomMints += 1;
+        customPayloadsByTitle.set(key, match.customDraft);
+      }
+    }
+
+    const formattedTimestamp = formatVideoTimestamp(rawMovement.timestampStartSec);
+    const stepInGymUnit = resolveHardwareStepInGymUnit(
+      adaptedMovement.requiredEquipmentCategory,
+      adaptedMovement.specificHardwareTag,
+      gym
+    );
+    const quantizedLoad = quantizePrescribedLoad(
+      adaptedMovement.prescribedLoad,
+      stepInGymUnit,
+      adaptedMovement.requiredEquipmentCategory,
+      gym
+    );
+
+    const noteParts: string[] = [];
+    if (formattedTimestamp) {
+      noteParts.push(`🎥 ${formattedTimestamp}`);
+    }
+    if (resolution === "NATIVE_FALLBACK") {
+      noteParts.push(`[Custom Variant: ${adaptedMovement.rawName}]`);
+    }
+    if (swapApplied) {
+      noteParts.push(`[${gym.name} Swap from ${rawMovement.rawName}]`);
+    }
+    if (adaptedMovement.isChainedComplex && adaptedMovement.complexPhases?.length) {
+      const chain = adaptedMovement.complexPhases.map((p) => p.phaseName).join(" -> ");
+      noteParts.push(`[Complex: ${chain}]`);
+    }
+    if (adaptedMovement.coachingCue) {
+      noteParts.push(adaptedMovement.coachingCue);
+    }
+    const pinnedExerciseNotes = noteParts.join(" — ").slice(0, 950);
+
+    // Determine exercise_template_id for Hevy POST /v1/routines
+    const customTitleKey = match.customDraft.exercise.title.trim().toLowerCase();
+    const mintedId = options.mintedCustomTemplateIds?.[customTitleKey];
+    const templateId =
+      resolution === "NATIVE_MATCH"
+        ? (match.bestTemplate?.id ?? "PENDING_TEMPLATE")
+        : resolution === "CUSTOM_MINT"
+          ? (mintedId ?? `PENDING_CUSTOM:${match.customDraft.exercise.title}`)
+          : (match.fallbackNativeTemplate?.id ?? match.bestTemplate?.id ?? "PENDING_TEMPLATE");
+
+    const finalDisplayName =
+      resolution === "NATIVE_MATCH"
+        ? (match.bestTemplate?.title ?? adaptedMovement.rawName)
+        : resolution === "CUSTOM_MINT"
+          ? match.customDraft.exercise.title
+          : `${match.fallbackNativeTemplate?.title ?? adaptedMovement.rawName} (${adaptedMovement.rawName})`;
+
+    const sets: HevyRoutineSetWrite[] = [];
+    const defaultReps = adaptedMovement.repRange
+      ? Math.round((adaptedMovement.repRange.start + adaptedMovement.repRange.end) / 2)
+      : null;
+
+    for (let w = 0; w < adaptedMovement.warmupSets; w++) {
+      const warmupKg = quantizedLoad ? Number((quantizedLoad.weightKg * 0.6).toFixed(2)) : null;
+      sets.push({
+        type: "warmup",
+        weight_kg: warmupKg,
+        reps: adaptedMovement.repRange?.start ?? defaultReps,
+        distance_meters: null,
+        duration_seconds: adaptedMovement.durationSeconds,
+        custom_metric: null,
+        rep_range: null
+      });
+    }
+
+    for (let s = 0; s < adaptedMovement.workingSets; s++) {
+      sets.push({
+        type: "normal",
+        weight_kg: quantizedLoad ? quantizedLoad.weightKg : null,
+        reps: adaptedMovement.durationSeconds ? null : (adaptedMovement.repRange?.start ?? defaultReps),
+        distance_meters: null,
+        duration_seconds: adaptedMovement.durationSeconds,
+        custom_metric: null,
+        rep_range: adaptedMovement.durationSeconds ? null : adaptedMovement.repRange
+      });
+    }
+
+    hevyExercises.push({
+      exercise_template_id: templateId,
+      superset_id: adaptedMovement.supersetGroup,
+      rest_seconds: adaptedMovement.restSeconds,
+      notes: pinnedExerciseNotes || null,
+      sets
+    });
+
+    slots.push({
+      slotIndex: i,
+      originalMovementName: rawMovement.rawName,
+      finalDisplayName,
+      resolution,
+      matchScore: match.score,
+      matchedTemplate: resolution === "NATIVE_MATCH" ? match.bestTemplate : null,
+      fallbackNativeTemplate: match.fallbackNativeTemplate,
+      customDraft: resolution === "NATIVE_MATCH" ? null : match.customDraft,
+      gymSwapApplied: swapApplied,
+      formattedTimestamp,
+      pinnedExerciseNotes,
+      quantizedDisplayLoad: quantizedLoad,
+      hardwareStepInGymUnit: stepInGymUnit,
+      complexMultiplier:
+        adaptedMovement.isChainedComplex && adaptedMovement.complexPhases?.length
+          ? adaptedMovement.complexPhases.length
+          : 1
+    });
+  }
+
+  const swapCount = slots.filter((s) => s.gymSwapApplied !== null).length;
+  const titleSuffix = swapCount > 0 ? ` (${gym.name})` : "";
+  const routineTitle = `${extract.routineTitle}${titleSuffix}`.slice(0, 135);
+  const attribution = [
+    `Compiled by ${BRAND.name}`,
+    extract.creatorHandle ? `Creator: ${extract.creatorHandle}` : null,
+    extract.sourceUrl ? `Source: ${extract.sourceUrl}` : null,
+    `Gym Profile: ${gym.name}`
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const hevyPostRoutinePayload: PostRoutinesRequestBody = {
+    routine: {
+      title: routineTitle,
+      folder_id: options.folderId ?? null,
+      notes: attribution,
+      exercises: hevyExercises
+    }
+  };
+
+  const hevyCustomExercisePayloads = Array.from(customPayloadsByTitle.values());
+
+  return {
+    extract,
+    gymProfileId: gym.id,
+    gymProfileName: gym.name,
+    existingCustomCount,
+    newCustomMintCount: hevyCustomExercisePayloads.length,
+    freeTierCustomCapWarning:
+      !options.isHevyPro &&
+      existingCustomCount + hevyCustomExercisePayloads.length >= HEVY_FREE_TIER_CUSTOM_EXERCISE_LIMIT,
+    slots,
+    hevyPostRoutinePayload,
+    hevyCustomExercisePayloads
+  };
+}

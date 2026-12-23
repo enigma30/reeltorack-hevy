@@ -1,0 +1,108 @@
+# TODO.md — Dependency-Ordered, Test-Gated Execution Backlog
+
+> **Agent Execution Rules (`AGENTS.md`):**
+> - Work strictly in dependency order.
+> - Never mark a task `[x]` until its **Verification Command** exits `0`.
+> - Update `HANDOVER.md` alongside every completed task or batch.
+
+---
+
+## Legend
+- `[ ]` Pending · `[~]` In Progress · `[x]` Verified & Complete · `[!]` Blocked (see `HANDOVER.md`)
+
+---
+
+## Phase 0 — Research, Architecture & AI-Native Blueprint
+- [x] **`T-000` Author AI-Native Repository Documentation Spine**
+  - **Files:** `AGENTS.md`, `README.md`, `FEATURES.md`, `ARCHITECTURE.md`, `PROGRESSION.md`, `docs/HEVY_API_REFERENCE.md`, `TODO.md`, `HANDOVER.md`
+  - **Acceptance:** Verified Hevy OpenAPI schemas/quirks, Gemini 4 Interactions API (`@google/genai >= 3.8.0` + `processing: "agentic"`), `rtr_*` namespace isolation, and deterministic progression math documented.
+
+---
+
+## Phase 1 — Monorepo Foundation, Brand Config & Shared Zod Schemas
+- [x] **`T-001` Initialize Git Repo & `pnpm` Workspace Monorepo**
+  - **Files:** `.gitignore`, `.env.example`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `vitest.config.ts`
+  - **Verified:** `pnpm install && pnpm typecheck` (`0` errors)
+- [x] **`T-002` Implement `@reeltorack/shared` Schemas, Brand Config, Cost-Shield & Gym Presets**
+  - **Files:** `packages/shared/src/{brand.ts,hevy-schemas.ts,workout-ir.ts,gym-presets.ts,cost-guard.ts,index.ts}`, `packages/shared/test/schemas.test.ts`
+  - **Verified:** `pnpm test && pnpm typecheck` (`6/6` Vitest tests passed)
+
+---
+
+## Phase 2 — Deterministic Compiler, Progression Math & Hevy Client (`100%` Unit Tested)
+- [x] **`T-003` Build Curated Canonical Hevy Catalog & Native-First Matcher (`@reeltorack/compiler`)**
+  - **Files:** `packages/compiler/src/{catalog-seed.ts,matcher.ts}`, `packages/compiler/test/compiler.test.ts`
+  - **Verified:** `pnpm test && pnpm typecheck` (`compiler.test.ts` passed)
+- [x] **`T-004` Build Biomechanical Gym-Swap Engine & Free-Tier 7-Slot Guard (`@reeltorack/compiler`)**
+  - **Files:** `packages/compiler/src/{gym-adapter.ts,routine-compiler.ts,index.ts}`, `packages/compiler/test/compiler.test.ts`
+  - **Verified:** `pnpm test && pnpm typecheck` (`compiler.test.ts` passed)
+- [x] **`T-005` Build Hardware Load Quantizer & Webhook Double Progression Engine (`@reeltorack/progression`)**
+  - **Files:** `packages/progression/src/{quantizer.ts,double-progression.ts,index.ts}`, `packages/progression/test/progression.test.ts`
+  - **Verified:** `pnpm test && pnpm typecheck` (`progression.test.ts` passed)
+- [x] **`T-006` Build Typed Hevy OAuth2, REST v1 & Quirk-Resilient SDK (`@reeltorack/hevy-client`)**
+  - **Files:** `packages/hevy-client/src/{oauth.ts,client.ts,webhook-verify.ts,index.ts}`, `packages/hevy-client/test/hevy-client.test.ts`
+  - **Verified:** `pnpm test && pnpm typecheck` (`hevy-client.test.ts` passed)
+- [x] **`T-007` Build Isolated `rtr_*` Storage, Global URL Video Cache & Cost-Shield Counter (`@reeltorack/storage`)**
+  - **Files:** `packages/storage/src/{crypto.ts,store.ts,index.ts}`, `packages/storage/test/storage.test.ts`
+  - **Verified:** `pnpm test && pnpm typecheck` (`storage.test.ts` passed)
+
+---
+
+## Phase 3 — Gemini 4 Multimodal & Agentic Video Engine (`@reeltorack/gemini-video`)
+- [x] **`T-008` Implement YouTube Direct URI + Static/Agentic Workout Extractor**
+  - **Files:** `packages/gemini-video/src/{url-parser.ts,workout-extractor.ts}`, `packages/gemini-video/test/gemini-video.test.ts`
+  - **Verified:** `pnpm test && pnpm typecheck` (`gemini-video.test.ts` passed against `@google/genai@3.12.0`)
+- [x] **`T-009` Implement Social Metadata Probe + Gemini Files API Uploader + 15s Gym Video Scanner**
+  - **Files:** `packages/gemini-video/src/{social-ingest.ts,gym-scanner.ts,demo-fixtures.ts,index.ts}`, `packages/gemini-video/test/gemini-video.test.ts`
+  - **Verified:** `pnpm test && pnpm typecheck`
+
+---
+
+## Phase 4 — Next.js 15 Backend API Routes, OAuth, PWA Share Target & Webhooks
+- [x] **`T-010` Scaffold `apps/web` Next.js 15 Standalone App & Health/Session Plumbing**
+  - **Files:** `apps/web/{package.json,next.config.ts,tsconfig.json}`, `apps/web/src/lib/server-env.ts`, `apps/web/src/app/api/{health,session}/route.ts`
+  - **Verified:** `pnpm typecheck && pnpm build:web` + HTTP `GET /api/health` (`200 OK`)
+- [x] **`T-011` Implement Video Extraction, Gym Scan & Instant Re-Compile API Routes**
+  - **Files:** `apps/web/src/app/api/video/extract/route.ts`, `apps/web/src/app/api/gyms/scan/route.ts`, `apps/web/src/app/api/routines/compile/route.ts`
+  - **Verified:** `apps/web/test/api-routes.test.ts` (`200 OK`)
+- [x] **`T-012` Implement Hevy OAuth2 Flow, Routine Sync (with 403 Fallback) & 1-Tap Undo Routes**
+  - **Files:** `apps/web/src/app/api/hevy/oauth/{start,callback,disconnect}/route.ts`, `apps/web/src/app/api/hevy/routines/{sync,undo}/route.ts`
+  - **Verified:** `pnpm typecheck && pnpm build:web` (`0` errors)
+- [x] **`T-013` Implement HMAC-Verified Hevy Webhook & Interactive Webhook Simulator Route**
+  - **Files:** `apps/web/src/app/api/hevy/webhook/route.ts`, `apps/web/src/app/api/hevy/webhook/simulate/route.ts`
+  - **Verified:** `apps/web/test/api-routes.test.ts` (`200 OK`)
+- [x] **`T-014` Add Installable Mobile PWA Manifest & `share_target` Route**
+  - **Files:** `apps/web/public/{manifest.webmanifest,icon.svg}`, `apps/web/src/app/share-target/route.ts`
+  - **Verified:** `pnpm build:web` (`17/17` Next.js 15 routes built)
+
+---
+
+## Phase 5 — Athletic Studio UI, Sample Workouts & Cross-Platform Mobile
+- [x] **`T-015` Design System & Top Telemetry Header (`Gym Profile Pill` · `Quota/BYOK` · `Connect Hevy`)**
+  - **Files:** `apps/web/src/app/{layout.tsx,globals.css}`, `apps/web/src/components/ReelToRackStudio.tsx`
+  - **Verified:** `pnpm build:web`
+- [x] **`T-016` Build Surface 1: `Reel -> Routine Studio` & Interactive Blueprint Diff Editor**
+  - **Files:** `apps/web/src/app/page.tsx`, `apps/web/src/components/ReelToRackStudio.tsx`
+  - **Verified:** `pnpm build:web`
+- [x] **`T-017` Build Surface 2: `My Gyms & 15s Video Scanner`**
+  - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`
+  - **Verified:** `pnpm build:web`
+- [x] **`T-018` Build Surface 3: `Webhook Progression & Snapshot Undo`**
+  - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`
+  - **Verified:** `pnpm build:web`
+- [x] **`T-018b` Scaffold Cross-Platform Expo iOS & Android App (`mobile-expo`)**
+  - **Files:** `mobile-expo/{package.json,app.json,App.tsx}`
+  - **Verified:** Configured with iOS/Android camera/photo permissions and `hevy://` deep-link handoff.
+
+---
+
+## Phase 6 — Cloud Run Deployment & Live Production Verification
+- [x] **`T-019` Author Multi-Stage Cloud Run `Dockerfile` & `scripts/deploy-cloudrun.sh`**
+  - **Files:** `Dockerfile`, `.dockerignore`, `scripts/deploy-cloudrun.sh`
+  - **Verified:** `pnpm build:web && bash -n scripts/deploy-cloudrun.sh`
+- [x] **`T-020` Create Public GitHub Repo, Configure CI & Deploy Live Cloud Run Service**
+  - **Verified:** Public repo live at `https://github.com/enigma30/reeltorack-hevy`; Cloud Run service live at `https://reeltorack-hevy-544992690643.us-central1.run.app` (`26/26` automated tests passing).
+- [x] **`T-021` Bind Hevy OAuth Credentials & Verify Live OAuth Redirects**
+  - **Verified:** `GET /api/health` (`hevyOauthConfigured: true`) and `GET /api/hevy/oauth/start` (`307 -> https://hevy.com/oauth/authorize`) verified on live `.run.app` domain.
+- [ ] **`T-022` Add Production Redirect/Webhook URLs in Hevy Portal & Capture Product Screenshots**
+  - **Acceptance:** Add `https://reeltorack-hevy-544992690643.us-central1.run.app/api/hevy/oauth/callback` and `/api/hevy/webhook` in `developers.hevy.com/apps`, request removal of the 10-user development cap, and verify live routine sync on mobile.

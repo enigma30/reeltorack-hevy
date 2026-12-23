@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+import {
+  getGymPresetById,
+  HevyExerciseTemplate,
+  PostRoutinesRequestSchema,
+  VideoWorkoutExtract
+} from "@reeltorack/shared";
+import {
+  compileWorkoutToHevyPlan,
+  matchMovementToCatalog,
+  SEED_HEVY_TEMPLATES
+} from "../src/index.js";
+
+const SAMPLE_YOUTUBE_EXTRACT: VideoWorkoutExtract = {
+  sourcePlatform: "youtube",
+  sourceUrl: "https://www.youtube.com/watch?v=example123",
+  videoTitle: "Science-Based Push & Arm Hypertrophy",
+  creatorHandle: "@JeffNippard",
+  durationSec: 210,
+  processingModeUsed: "static_1fps",
+  routineTitle: "Science Push & Arms",
+  routineSummary: "Lengthened-biased upper push & arm specialization.",
+  estimatedMinutes: 50,
+  movements: [
+    {
+      orderIndex: 0,
+      rawName: "Incline DB Press",
+      canonicalAliases: ["Incline Dumbbell Bench Press"],
+      timestampStartSec: 18,
+      isChainedComplex: false,
+      movementPattern: "horizontal_push",
+      resistanceProfile: "lengthened_biased",
+      exerciseType: "weight_reps",
+      requiredEquipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      primaryMuscle: "chest",
+      secondaryMuscles: ["shoulders", "triceps"],
+      supersetGroup: null,
+      restSeconds: 150,
+      warmupSets: 1,
+      workingSets: 3,
+      repRange: { start: 8, end: 10 },
+      durationSeconds: null,
+      prescribedLoad: { value: 75, unit: "lb" },
+      coachingCue: "30-degree bench angle, deep bottom pause."
+    },
+    {
+      orderIndex: 1,
+      rawName: "Katana Cable Tricep Extension",
+      canonicalAliases: ["Cross-Body Dual Cable Overhead Extension"],
+      timestampStartSec: 84,
+      isChainedComplex: false,
+      movementPattern: "elbow_extension",
+      resistanceProfile: "lengthened_biased",
+      exerciseType: "weight_reps",
+      requiredEquipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      primaryMuscle: "triceps",
+      secondaryMuscles: ["shoulders"],
+      supersetGroup: 1,
+      restSeconds: 90,
+      warmupSets: 0,
+      workingSets: 3,
+      repRange: { start: 10, end: 14 },
+      durationSeconds: null,
+      prescribedLoad: { value: 30, unit: "lb" },
+      coachingCue: "Set pulleys at wrist height, step forward, 2s full elbow-flexion stretch."
+    },
+    {
+      orderIndex: 2,
+      rawName: "EZ-Bar Skullcrusher",
+      canonicalAliases: ["Skullcrusher (EZ-Bar)"],
+      timestampStartSec: 142,
+      isChainedComplex: false,
+      movementPattern: "elbow_extension",
+      resistanceProfile: "lengthened_biased",
+      exerciseType: "weight_reps",
+      requiredEquipmentCategory: "barbell",
+      specificHardwareTag: "ez_curl_bar",
+      primaryMuscle: "triceps",
+      secondaryMuscles: [],
+      supersetGroup: 1,
+      restSeconds: 90,
+      warmupSets: 0,
+      workingSets: 3,
+      repRange: { start: 8, end: 12 },
+      durationSeconds: null,
+      prescribedLoad: null,
+      coachingCue: "Lower behind crown of head to keep constant tension on long head."
+    }
+  ]
+};
+
+describe("@reeltorack/compiler Native-First Matcher & Gym-Swap Compiler", () => {
+  it("matches standard lifts natively while preserving signature biomechanics moves as Custom Candidates", () => {
+    const inclineMatch = matchMovementToCatalog(
+      SAMPLE_YOUTUBE_EXTRACT.movements[0]!,
+      SEED_HEVY_TEMPLATES
+    );
+    expect(inclineMatch.isNativeMatch).toBe(true);
+    expect(inclineMatch.bestTemplate?.title).toBe("Incline Bench Press (Dumbbell)");
+
+    const katanaMatch = matchMovementToCatalog(
+      SAMPLE_YOUTUBE_EXTRACT.movements[1]!,
+      SEED_HEVY_TEMPLATES
+    );
+    expect(katanaMatch.isNativeMatch).toBe(false);
+    expect(katanaMatch.customDraft.exercise.title).toBe("Katana Cable Tricep Extension");
+    expect(katanaMatch.customDraft.exercise.equipment_category).toBe("machine");
+    expect(katanaMatch.fallbackNativeTemplate?.primary_muscle_group).toBe("triceps");
+  });
+
+  it("adapts missing equipment and dumbbell load ceilings for Hotel 50-lb + 10-lb Stack Gym", () => {
+    const hotelGym = getGymPresetById("hotel-50lb-10stack");
+    const plan = compileWorkoutToHevyPlan(SAMPLE_YOUTUBE_EXTRACT, hotelGym);
+
+    // Slot 0: 75-lb Incline DB Press exceeds 50-lb hotel cap -> adapted to 50-lb 1.5-Rep Pause Press (10-15 reps)
+    expect(plan.slots[0]?.gymSwapApplied).not.toBeNull();
+    expect(plan.slots[0]?.quantizedDisplayLoad?.value).toBe(50);
+    expect(plan.slots[0]?.quantizedDisplayLoad?.weightKg).toBe(22.68);
+
+    // Slot 1: Hotel HAS dual_adjustable_cable -> Katana Cable Tricep Extension stays intact and mints Custom!
+    expect(plan.slots[1]?.resolution).toBe("CUSTOM_MINT");
+    expect(plan.slots[1]?.formattedTimestamp).toBe("01:24");
+    expect(plan.slots[1]?.pinnedExerciseNotes).toContain("🎥 01:24");
+    expect(plan.hevyCustomExercisePayloads).toHaveLength(1);
+
+    // Slot 2: Hotel lacks EZ-Curl Bar, HAS Dual Cable -> swaps EZ Skullcrusher to Overhead Triceps Extension (Cable)
+    expect(plan.slots[2]?.gymSwapApplied?.fromHardware).toBe("ez_curl_bar");
+    expect(plan.slots[2]?.finalDisplayName).toBe("Overhead Triceps Extension (Cable)");
+
+    // Generated routine payload validates strictly against Hevy OpenAPI schema
+    expect(() => PostRoutinesRequestSchema.parse(plan.hevyPostRoutinePayload)).not.toThrow();
+  });
+
+  it("protects Free-tier users at the 7-custom-exercise limit by auto-falling back to native + variant note", () => {
+    const sevenExistingCustoms: HevyExerciseTemplate[] = Array.from({ length: 7 }, (_, idx) => ({
+      id: `custom-${idx}`,
+      title: `My Existing Custom ${idx}`,
+      type: "weight_reps",
+      primary_muscle_group: "chest",
+      secondary_muscle_groups: [],
+      equipment: "dumbbell",
+      is_custom: true,
+      thumbnail_url: null
+    }));
+
+    const commercialGym = getGymPresetById("commercial-full");
+    const plan = compileWorkoutToHevyPlan(SAMPLE_YOUTUBE_EXTRACT, commercialGym, {
+      liveTemplates: [...SEED_HEVY_TEMPLATES, ...sevenExistingCustoms],
+      isHevyPro: false
+    });
+
+    // Katana slot automatically falls back to native triceps template with [Custom Variant: ...] note!
+    expect(plan.existingCustomCount).toBe(7);
+    expect(plan.newCustomMintCount).toBe(0);
+    expect(plan.slots[1]?.resolution).toBe("NATIVE_FALLBACK");
+    expect(plan.slots[1]?.pinnedExerciseNotes).toContain(
+      "[Custom Variant: Katana Cable Tricep Extension]"
+    );
+  });
+});
