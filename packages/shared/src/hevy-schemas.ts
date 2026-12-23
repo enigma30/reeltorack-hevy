@@ -103,12 +103,34 @@ export const CreateCustomExerciseRequestSchema = z.object({
 });
 export type CreateCustomExerciseRequestBody = z.infer<typeof CreateCustomExerciseRequestSchema>;
 
-export const HevyRepRangeSchema = z
-  .object({
-    start: z.number().int().positive().nullable(),
-    end: z.number().int().positive().nullable()
-  })
-  .nullable();
+export const HevyRepRangeObjectSchema = z.object({
+  start: z.number().int().positive().optional(),
+  end: z.number().int().positive().optional()
+});
+export type HevyRepRangeObject = z.infer<typeof HevyRepRangeObjectSchema>;
+
+export function normalizeHevyRepRange(val: unknown): HevyRepRangeObject | null {
+  if (!val || typeof val !== "object") return null;
+  const raw = val as { start?: unknown; end?: unknown };
+  const start =
+    typeof raw.start === "number" && Number.isFinite(raw.start) && raw.start > 0
+      ? Math.round(raw.start)
+      : undefined;
+  const end =
+    typeof raw.end === "number" && Number.isFinite(raw.end) && raw.end > 0
+      ? Math.round(raw.end)
+      : undefined;
+  if (start === undefined && end === undefined) return null;
+  return {
+    ...(start !== undefined ? { start } : {}),
+    ...(end !== undefined ? { end } : {})
+  };
+}
+
+export const HevyRepRangeSchema = z.preprocess(
+  (val) => normalizeHevyRepRange(val),
+  HevyRepRangeObjectSchema.nullable()
+);
 
 export const HevyRoutineSetWriteSchema = z.object({
   type: HevySetTypeSchema,
@@ -117,9 +139,39 @@ export const HevyRoutineSetWriteSchema = z.object({
   distance_meters: z.number().int().nonnegative().nullable().default(null),
   duration_seconds: z.number().int().nonnegative().nullable().default(null),
   custom_metric: z.number().nullable().default(null),
-  rep_range: HevyRepRangeSchema.optional().default(null)
+  rep_range: z
+    .preprocess(
+      (val) => normalizeHevyRepRange(val),
+      HevyRepRangeObjectSchema.nullable()
+    )
+    .optional()
 });
 export type HevyRoutineSetWrite = z.infer<typeof HevyRoutineSetWriteSchema>;
+
+/**
+ * Live Hevy backend quirk on PUT /v1/routines/{routineId}:
+ * Even though Hevy's OpenAPI spec marks PutRoutinesRequestSet.rep_range as `nullable: true`,
+ * the live PUT validator rejects `"rep_range": null` with HTTP 400 `{"error":"Expected object, received null"}`.
+ * On PUT requests, `rep_range` MUST be omitted completely whenever no range applies.
+ */
+export const HevyPutRoutineSetWriteSchema = z
+  .object({
+    type: HevySetTypeSchema,
+    weight_kg: z.number().nonnegative().nullable().default(null),
+    reps: z.number().int().nonnegative().nullable().default(null),
+    distance_meters: z.number().int().nonnegative().nullable().default(null),
+    duration_seconds: z.number().int().nonnegative().nullable().default(null),
+    custom_metric: z.number().nullable().default(null),
+    rep_range: z
+      .preprocess(
+        (val) => normalizeHevyRepRange(val) ?? undefined,
+        HevyRepRangeObjectSchema.optional()
+      )
+      .optional()
+  })
+  .transform(({ rep_range, ...rest }) =>
+    rep_range !== undefined ? { ...rest, rep_range } : rest
+  );
 
 export const HevyRoutineExerciseWriteSchema = z.object({
   exercise_template_id: z.string().min(1),
@@ -129,6 +181,14 @@ export const HevyRoutineExerciseWriteSchema = z.object({
   sets: z.array(HevyRoutineSetWriteSchema).min(1)
 });
 export type HevyRoutineExerciseWrite = z.infer<typeof HevyRoutineExerciseWriteSchema>;
+
+export const HevyPutRoutineExerciseWriteSchema = z.object({
+  exercise_template_id: z.string().min(1),
+  superset_id: z.number().int().nullable().default(null),
+  rest_seconds: z.number().int().min(0).max(900).nullable().default(90),
+  notes: z.string().max(1000).nullable().default(null),
+  sets: z.array(HevyPutRoutineSetWriteSchema).min(1)
+});
 
 export const PostRoutinesRequestSchema = z.object({
   routine: z.object({
@@ -141,16 +201,19 @@ export const PostRoutinesRequestSchema = z.object({
 export type PostRoutinesRequestBody = z.infer<typeof PostRoutinesRequestSchema>;
 
 /**
- * Important OpenAPI asymmetry: PUT /v1/routines/{routineId} does NOT accept folder_id.
+ * Important live Hevy API asymmetries on PUT /v1/routines/{routineId}:
+ * 1. Does NOT accept folder_id (strip folder_id).
+ * 2. Rejects `rep_range: null` with 400 `{"error":"Expected object, received null"}` (omit `rep_range` when null).
  */
 export const PutRoutinesRequestSchema = z.object({
   routine: z.object({
     title: z.string().trim().min(1).max(140),
     notes: z.string().max(1500).nullable().default(null),
-    exercises: z.array(HevyRoutineExerciseWriteSchema).min(1)
+    exercises: z.array(HevyPutRoutineExerciseWriteSchema).min(1)
   })
 });
-export type PutRoutinesRequestBody = z.infer<typeof PutRoutinesRequestSchema>;
+export type PutRoutinesRequestBody = z.output<typeof PutRoutinesRequestSchema>;
+export type PutRoutinesRequestInput = z.input<typeof PutRoutinesRequestSchema>;
 
 export const PostRoutineFolderRequestSchema = z.object({
   routine_folder: z.object({

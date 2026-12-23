@@ -6,8 +6,8 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-22T18:34:00-08:00`
-- **Active Phase:** **Production Live (`T-000`..`T-021` Verified & Deployed — Revision `reeltorack-hevy-00006-fb9`)**
+- **Last Updated:** `2026-12-22T18:50:00-08:00`
+- **Active Phase:** **Production Live (`T-000`..`T-021` Verified & Deployed)**
 - **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app`
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
 - **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, optionally set a server `GEMINI_API_KEY` (or use BYOK in the top bar), and run a live mobile Hevy routine sync.
@@ -53,6 +53,10 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-22 18:50 PST` — Session #8 (Fix Live Hevy `PUT /v1/routines/{id}` `rep_range: null` 400 Quirk)
+- Fixed live `PUT /v1/routines/{routineId}` failure (`400 {"error":"Expected object, received null"}`): although Hevy's `openapi.json` declares `PutRoutinesRequestSet.rep_range` as `nullable: true`, the live backend Zod validator rejects `"rep_range": null` on warmup/timed/fixed-rep sets.
+- Updated `PutRoutinesRequestSchema` (`HevyPutRoutineSetWriteSchema`) to omit `rep_range` completely when null/empty while preserving explicit `rep_range: null` on `POST /v1/routines`, documented the quirk in `docs/HEVY_API_REFERENCE.md`, added regression unit tests (`29/29` tests passing), pushed to `enigma30/reeltorack-hevy`, and redeployed to Cloud Run.
 
 ### `2026-12-22 18:34 PST` — Session #7 (OAuth Vault Resilience & Hevy Free-Tier 4-Routine Slot Replacement)
 - Added `ResilientReelToRackStore` + AES-256-GCM encrypted `HttpOnly` cookie vault (`rtr_hevy_vault`) so Hevy OAuth connections persist cleanly across Cloud Run cold starts even when Firestore API is disabled (`6517612`).

@@ -104,6 +104,7 @@ grant_type=refresh_token&refresh_token={REFRESH_TOKEN}&client_id={HEVY_CLIENT_ID
 - `POST /v1/routines` accepts `folder_id` inside `routine`.
 - **Free-Tier 4-Routine Cap (`HTTP 403 routine-limit-exceeded`):** Free Hevy accounts are capped at **4 saved routines** (`POST /v1/routines` returns `403` `{"error":"routine-limit-exceeded"}`). ReelToRack handles this via `GET /v1/routines` + `PUT /v1/routines/{routineId}` in-place slot replacement after snapshotting the displaced routine for 1-Tap Undo restore.
 - `PUT /v1/routines/{routineId}` **does NOT accept `folder_id`**—strip `folder_id` on `PUT` requests.
+- **Live Validator Quirk on `PUT /v1/routines/{routineId}` (`rep_range`):** Even though Hevy's `openapi.json` marks `PutRoutinesRequestSet.rep_range` as `nullable: true`, the live server validator rejects `"rep_range": null` with `400 {"error":"Expected object, received null"}`. On `PUT` requests, **omit the `rep_range` key completely** whenever a set has no rep range (e.g., warmup sets, timed sets, or fixed-rep backup sets), and omit `null` sub-keys inside `rep_range`.
 - All `weight_kg` values are stored in **kilograms**, even when the user's Hevy app displays pounds (`1 lb = 0.45359237 kg`).
 
 ### 3.4 Webhooks & Workouts (`workout.created` -> `GET /v1/workouts/{workoutId}`)

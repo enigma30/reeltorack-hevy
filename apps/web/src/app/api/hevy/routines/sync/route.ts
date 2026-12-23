@@ -10,6 +10,7 @@ import { ExerciseProgressionRule } from "@reeltorack/progression";
 import {
   BRAND,
   GymProfileSchema,
+  PutRoutinesRequestSchema,
   VideoWorkoutExtractSchema
 } from "@reeltorack/shared";
 import { RoutineSnapshotRecord } from "@reeltorack/storage";
@@ -83,11 +84,13 @@ export async function POST(req: NextRequest) {
         hevyUserId: "demo-sandbox-user",
         reason: "initial_sync",
         summary: `Initial sync: ${sandboxPlan.hevyPostRoutinePayload.routine.title}`,
-        previousRoutineBody: {
-          title: sandboxPlan.hevyPostRoutinePayload.routine.title,
-          notes: sandboxPlan.hevyPostRoutinePayload.routine.notes ?? null,
-          exercises: sandboxPlan.hevyPostRoutinePayload.routine.exercises
-        },
+        previousRoutineBody: PutRoutinesRequestSchema.parse({
+          routine: {
+            title: sandboxPlan.hevyPostRoutinePayload.routine.title,
+            notes: sandboxPlan.hevyPostRoutinePayload.routine.notes ?? null,
+            exercises: sandboxPlan.hevyPostRoutinePayload.routine.exercises
+          }
+        }).routine,
         createdAtIso: nowIso
       };
       await store.saveRoutineSnapshot(backupSnapshot);
@@ -163,11 +166,13 @@ export async function POST(req: NextRequest) {
       const existingToBackup = currentRoutines.find((r) => r.id === replaceRoutineId);
       const previousPutBody = existingToBackup
         ? convertFetchedRoutineToPutBody(existingToBackup)
-        : {
-            title: plan.hevyPostRoutinePayload.routine.title,
-            notes: plan.hevyPostRoutinePayload.routine.notes ?? null,
-            exercises: plan.hevyPostRoutinePayload.routine.exercises
-          };
+        : PutRoutinesRequestSchema.parse({
+            routine: {
+              title: plan.hevyPostRoutinePayload.routine.title,
+              notes: plan.hevyPostRoutinePayload.routine.notes ?? null,
+              exercises: plan.hevyPostRoutinePayload.routine.exercises
+            }
+          }).routine;
 
       backupSnapshot = {
         snapshotId: `snap-${randomUUID().slice(0, 8)}`,
@@ -226,11 +231,13 @@ export async function POST(req: NextRequest) {
         hevyUserId: resolved.hevyUserId,
         reason: "initial_sync",
         summary: `Synced to Hevy folder "${BRAND.hevyDefaultFolderTitle}": ${targetRoutineTitle}`,
-        previousRoutineBody: {
-          title: plan.hevyPostRoutinePayload.routine.title,
-          notes: plan.hevyPostRoutinePayload.routine.notes ?? null,
-          exercises: plan.hevyPostRoutinePayload.routine.exercises
-        },
+        previousRoutineBody: PutRoutinesRequestSchema.parse({
+          routine: {
+            title: plan.hevyPostRoutinePayload.routine.title,
+            notes: plan.hevyPostRoutinePayload.routine.notes ?? null,
+            exercises: plan.hevyPostRoutinePayload.routine.exercises
+          }
+        }).routine,
         createdAtIso: nowIso
       };
       await store.saveRoutineSnapshot(backupSnapshot);

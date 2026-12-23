@@ -10,6 +10,7 @@ import {
   PostRoutinesRequestBody,
   PostRoutinesRequestSchema,
   PutRoutinesRequestBody,
+  PutRoutinesRequestInput,
   PutRoutinesRequestSchema
 } from "@reeltorack/shared";
 import { HEVY_API_BASE_URL } from "./oauth.js";
@@ -300,10 +301,22 @@ export class HevyApiClient {
 
   async createRoutine(body: PostRoutinesRequestBody): Promise<HevyCreatedRoutineSummary> {
     const validated = PostRoutinesRequestSchema.parse(body);
+    const wireBody = {
+      routine: {
+        ...validated.routine,
+        exercises: validated.routine.exercises.map((ex) => ({
+          ...ex,
+          sets: ex.sets.map((s) => ({
+            ...s,
+            rep_range: s.rep_range ?? null
+          }))
+        }))
+      }
+    };
     const res = await this.fetchImpl(`${this.baseUrl}/v1/routines`, {
       method: "POST",
       headers: this.buildHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify(validated)
+      body: JSON.stringify(wireBody)
     });
     const rawText = await res.text();
     if (!res.ok) {
@@ -329,7 +342,7 @@ export class HevyApiClient {
 
   async updateRoutine(
     routineId: string,
-    body: PutRoutinesRequestBody
+    body: PutRoutinesRequestInput
   ): Promise<HevyCreatedRoutineSummary> {
     const validated = PutRoutinesRequestSchema.parse(body);
     const res = await this.fetchImpl(

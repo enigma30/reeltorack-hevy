@@ -158,4 +158,64 @@ describe("@reeltorack/hevy-client quirks, OAuth & HMAC webhook verification", ()
     expect(converted.title).toBe("Old Push Day");
     expect(converted.exercises[0]?.exercise_template_id).toBe("79D0BB3A");
   });
+
+  it("omits rep_range on PUT /v1/routines/{id} sets when null to avoid Hevy 400 'Expected object, received null'", async () => {
+    let sentJson = "";
+    const mockFetch: typeof fetch = async (_url, init) => {
+      sentJson = String(init?.body ?? "");
+      return new Response(
+        JSON.stringify({ routine: { id: "2e611839-e85d-4d9b-93a5-5914d18e53c4", title: "Updated Slot" } }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const client = new HevyApiClient(
+      { type: "oauth_bearer", accessToken: "tok_123" },
+      { fetchImpl: mockFetch }
+    );
+
+    await client.updateRoutine("2e611839-e85d-4d9b-93a5-5914d18e53c4", {
+      routine: {
+        title: "Updated Slot",
+        notes: "Compiled by ReelToRack",
+        exercises: [
+          {
+            exercise_template_id: "79D0BB3A",
+            superset_id: null,
+            rest_seconds: 90,
+            notes: "🎥 00:18 — tuck elbows",
+            sets: [
+              {
+                type: "warmup",
+                weight_kg: 36,
+                reps: 8,
+                distance_meters: null,
+                duration_seconds: null,
+                custom_metric: null,
+                rep_range: null
+              },
+              {
+                type: "normal",
+                weight_kg: 60,
+                reps: 8,
+                distance_meters: null,
+                duration_seconds: null,
+                custom_metric: null,
+                rep_range: { start: 8, end: 12 }
+              }
+            ]
+          }
+        ]
+      }
+    });
+
+    const wire = JSON.parse(sentJson) as {
+      routine: { exercises: Array<{ sets: Array<Record<string, unknown>> }> };
+    };
+    const warmupSet = wire.routine.exercises[0]!.sets[0]!;
+    const workingSet = wire.routine.exercises[0]!.sets[1]!;
+
+    expect("rep_range" in warmupSet).toBe(false);
+    expect(workingSet.rep_range).toEqual({ start: 8, end: 12 });
+  });
 });
