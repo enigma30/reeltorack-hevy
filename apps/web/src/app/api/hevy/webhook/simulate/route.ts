@@ -128,7 +128,7 @@ export async function POST(req: NextRequest) {
         const achievedReps =
           scenario === "clear_bridge_level_up"
             ? Math.max(baseTarget + 4, (rule?.baseRepCeiling ?? 12) + 4, 18)
-            : baseTarget + 1;
+            : baseTarget;
 
         return {
           index: idx,

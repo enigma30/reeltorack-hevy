@@ -168,15 +168,34 @@ export function compileWorkoutToHevyPlan(
 
   const sortedMovements = [...extract.movements].sort((a, b) => a.orderIndex - b.orderIndex);
 
-  for (let i = 0; i < sortedMovements.length; i++) {
-    const rawMovement = sortedMovements[i]!;
-    const { adaptedMovement, swapApplied } = skipSet.has(i)
-      ? { adaptedMovement: rawMovement, swapApplied: null }
-      : adaptMovementForGym(rawMovement, gym);
+  // Pre-pass: collect adapted movements and reserve all NATIVE_MATCH template IDs so NATIVE_FALLBACK
+  // slots automatically select a distinct exercise in the same muscle group instead of duplicating an adjacent slot!
+  const adaptedPerSlot = sortedMovements.map((rawMovement, idx) =>
+    skipSet.has(idx)
+      ? { rawMovement, adaptedMovement: rawMovement, swapApplied: null }
+      : { rawMovement, ...adaptMovementForGym(rawMovement, gym) }
+  );
 
-    const match = matchMovementToCatalog(adaptedMovement, catalog, {
+  const reservedNativeIds = new Set<string>();
+  for (let i = 0; i < adaptedPerSlot.length; i++) {
+    const preMatch = matchMovementToCatalog(adaptedPerSlot[i]!.adaptedMovement, catalog, {
       useShortNames: options.useShortNames ?? true
     });
+    if (preMatch.isNativeMatch && !options.slotResolutionOverrides?.[i] && preMatch.bestTemplate) {
+      reservedNativeIds.add(preMatch.bestTemplate.id);
+    }
+  }
+
+  for (let i = 0; i < adaptedPerSlot.length; i++) {
+    const { rawMovement, adaptedMovement, swapApplied } = adaptedPerSlot[i]!;
+
+    const match = matchMovementToCatalog(adaptedMovement, catalog, {
+      useShortNames: options.useShortNames ?? true,
+      excludeFallbackTemplateIds: reservedNativeIds
+    });
+    if (match.fallbackNativeTemplate) {
+      reservedNativeIds.add(match.fallbackNativeTemplate.id);
+    }
     const userOverride = options.slotResolutionOverrides?.[i];
 
     let resolution: "NATIVE_MATCH" | "CUSTOM_MINT" | "NATIVE_FALLBACK";
@@ -223,7 +242,7 @@ export function compileWorkoutToHevyPlan(
       noteParts.push(`[${gym.name} Swap from ${rawMovement.rawName}]`);
     }
     if (adaptedMovement.isChainedComplex && adaptedMovement.complexPhases?.length) {
-      const chain = adaptedMovement.complexPhases.map((p) => p.phaseName).join(" -> ");
+      const chain = adaptedMovement.complexPhases.map((p) => p.phaseName).join(" → ");
       noteParts.push(`[Complex: ${chain}]`);
     }
     if (adaptedMovement.coachingCue) {
@@ -246,7 +265,7 @@ export function compileWorkoutToHevyPlan(
         ? (match.bestTemplate?.title ?? adaptedMovement.rawName)
         : resolution === "CUSTOM_MINT"
           ? match.customDraft.exercise.title
-          : `${match.fallbackNativeTemplate?.title ?? adaptedMovement.rawName} (${adaptedMovement.rawName})`;
+          : (match.fallbackNativeTemplate?.title ?? adaptedMovement.rawName);
 
     const sets: HevyRoutineSetWrite[] = [];
     const defaultReps = adaptedMovement.repRange

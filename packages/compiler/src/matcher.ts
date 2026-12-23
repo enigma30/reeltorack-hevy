@@ -315,7 +315,10 @@ export function buildCustomExerciseDraft(
 export function matchMovementToCatalog(
   movement: ExtractedMovement,
   catalog: readonly HevyExerciseTemplate[],
-  options?: { useShortNames?: boolean }
+  options?: {
+    useShortNames?: boolean;
+    excludeFallbackTemplateIds?: ReadonlySet<string>;
+  }
 ): TemplateMatchResult {
   const customDraft = buildCustomExerciseDraft(movement, {
     useShortNames: options?.useShortNames
@@ -374,6 +377,9 @@ export function matchMovementToCatalog(
   let bestScore = -1;
   let bestMuscleNativeFallback: HevyExerciseTemplate | null = null;
   let bestFallbackScore = -1;
+  let bestDistinctMuscleFallback: HevyExerciseTemplate | null = null;
+  let bestDistinctFallbackScore = -1;
+  const excludedIds = options?.excludeFallbackTemplateIds;
 
   for (const template of catalog) {
     const tTitleLower = template.title.toLowerCase();
@@ -433,6 +439,10 @@ export function matchMovementToCatalog(
         bestFallbackScore = composite;
         bestMuscleNativeFallback = template;
       }
+      if (!excludedIds?.has(template.id) && composite > bestDistinctFallbackScore) {
+        bestDistinctFallbackScore = composite;
+        bestDistinctMuscleFallback = template;
+      }
     }
   }
 
@@ -442,7 +452,8 @@ export function matchMovementToCatalog(
     isNativeMatch,
     score: Math.max(0, bestScore),
     bestTemplate,
-    fallbackNativeTemplate: bestMuscleNativeFallback ?? bestTemplate,
+    fallbackNativeTemplate:
+      bestDistinctMuscleFallback ?? bestMuscleNativeFallback ?? bestTemplate,
     customDraft
   };
 }

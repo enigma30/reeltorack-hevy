@@ -163,7 +163,7 @@ export function evaluatePostWorkoutProgression(params: {
       });
 
       anyUpdated = true;
-      const banner = `📈 Progressed ${currentDisplayLoad}->${nextLoad.displayValue} ${gym.unitSystem} (cleared ${bridgeCeiling}-rep ${rule.stepInGymUnit}-${gym.unitSystem} jump). Aim for ${repFloor}+ clean reps`;
+      const banner = `📈 Progressed ${currentDisplayLoad} → ${nextLoad.displayValue} ${gym.unitSystem} (cleared ${bridgeCeiling}-rep ${rule.stepInGymUnit}-${gym.unitSystem} jump). Aim for ${repFloor}+ clean reps`;
       const updatedNotes = baseNote ? `${banner} | ${baseNote}` : banner;
 
       decisions.push({
@@ -176,7 +176,7 @@ export function evaluatePostWorkoutProgression(params: {
         bridgeRepCeiling: bridgeCeiling,
         nextRepTarget: repFloor,
         mechanicalTonnageKg: loggedMechTonnage,
-        summary: `${rule.exerciseTitle}: ${currentDisplayLoad} -> ${nextLoad.displayValue} ${gym.unitSystem} x ${repFloor} reps`
+        summary: `${rule.exerciseTitle}: ${currentDisplayLoad} → ${nextLoad.displayValue} ${gym.unitSystem} × ${repFloor} reps`
       });
 
       return {
@@ -218,7 +218,7 @@ export function evaluatePostWorkoutProgression(params: {
         bridgeRepCeiling: bridgeCeiling,
         nextRepTarget: rebuildReps,
         mechanicalTonnageKg: loggedMechTonnage,
-        summary: `${rule.exerciseTitle}: stepped back to ${prevPin.displayValue} ${gym.unitSystem} x ${rebuildReps}`
+        summary: `${rule.exerciseTitle}: stepped back to ${prevPin.displayValue} ${gym.unitSystem} × ${rebuildReps}`
       });
 
       return {
@@ -257,7 +257,7 @@ export function evaluatePostWorkoutProgression(params: {
         bridgeRepCeiling: bridgeCeiling,
         nextRepTarget,
         mechanicalTonnageKg: loggedMechTonnage,
-        summary: `${rule.exerciseTitle}: holding ${currentDisplayLoad} ${gym.unitSystem}, rep target ${currentTargetReps} -> ${nextRepTarget} (bridge ${bridgeCeiling})`
+        summary: `${rule.exerciseTitle}: holding ${currentDisplayLoad} ${gym.unitSystem}, rep target ${currentTargetReps} → ${nextRepTarget} (bridge ${bridgeCeiling})`
       });
 
       return {

@@ -15,6 +15,22 @@ export const HevyTokenResponseSchema = z.object({
 });
 export type HevyTokenResponse = z.infer<typeof HevyTokenResponseSchema>;
 
+/**
+ * Refresh responses (grant_type=refresh_token) omit user_id / username / profile_pic.
+ */
+export const HevyRefreshTokenResponseSchema = z.object({
+  access_token: z.string().min(1),
+  token_type: z.string().optional().default("Bearer"),
+  expires_in: z.coerce.number().int().positive().optional().default(3600),
+  refresh_token: z.string().nullable().optional().transform((v) => v ?? "")
+});
+export type HevyRefreshTokenResponse = z.infer<typeof HevyRefreshTokenResponseSchema>;
+
+const OAUTH_DEFAULT_HEADERS: Record<string, string> = {
+  Accept: "application/json",
+  "User-Agent": "Mozilla/5.0 (compatible; ReelToRack-HevyOAuth/1.0)"
+};
+
 export function buildHevyAuthorizeUrl(params: {
   clientId: string;
   redirectUri: string;
@@ -49,7 +65,10 @@ export async function exchangeHevyAuthCode(
 
   let res = await fetchImpl(HEVY_OAUTH_TOKEN_URL, {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: {
+      ...OAUTH_DEFAULT_HEADERS,
+      "Content-Type": "application/x-www-form-urlencoded"
+    },
     body: new URLSearchParams(baseFields).toString()
   });
 
@@ -63,7 +82,10 @@ export async function exchangeHevyAuthCode(
     });
     const retryRes = await fetchImpl(HEVY_OAUTH_TOKEN_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      headers: {
+        ...OAUTH_DEFAULT_HEADERS,
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
       body: withoutRedirect.toString()
     });
     if (retryRes.ok) {
@@ -87,19 +109,37 @@ export async function refreshHevyAccessToken(
     clientSecret: string;
   },
   fetchImpl: typeof fetch = fetch
-): Promise<HevyTokenResponse> {
-  const form = new URLSearchParams({
+): Promise<HevyRefreshTokenResponse> {
+  const payloadObj = {
     grant_type: "refresh_token",
     refresh_token: params.refreshToken,
     client_id: params.clientId,
     client_secret: params.clientSecret
+  };
+
+  // Try application/json first (avoids Astro form-CSRF 403 on cross-origin server POSTs), then fallback to form-urlencoded
+  let res = await fetchImpl(HEVY_OAUTH_TOKEN_URL, {
+    method: "POST",
+    headers: {
+      ...OAUTH_DEFAULT_HEADERS,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payloadObj)
   });
 
-  const res = await fetchImpl(HEVY_OAUTH_TOKEN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: form.toString()
-  });
+  if (!res.ok && (res.status === 400 || res.status === 403 || res.status === 415)) {
+    const formRes = await fetchImpl(HEVY_OAUTH_TOKEN_URL, {
+      method: "POST",
+      headers: {
+        ...OAUTH_DEFAULT_HEADERS,
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      body: new URLSearchParams(payloadObj).toString()
+    });
+    if (formRes.ok) {
+      res = formRes;
+    }
+  }
 
   if (!res.ok) {
     const bodyText = await res.text().catch(() => "");
@@ -107,5 +147,5 @@ export async function refreshHevyAccessToken(
   }
 
   const json = await res.json();
-  return HevyTokenResponseSchema.parse(json);
+  return HevyRefreshTokenResponseSchema.parse(json);
 }

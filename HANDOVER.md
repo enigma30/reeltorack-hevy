@@ -6,8 +6,8 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-23T11:22:00-08:00`
-- **Active Phase:** **Production Live (`T-000`..`T-022` In Live CUJ Verification)**
+- **Last Updated:** `2026-12-23T11:40:00-08:00`
+- **Active Phase:** **Production Live (`T-000`..`T-022` — Native 4-Tab Redesign & 12-Issue UX Audit Complete)**
 - **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app`
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
 - **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, optionally set a server `GEMINI_API_KEY` (or use BYOK in the top bar), and run a live mobile Hevy routine sync.
@@ -53,6 +53,10 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-23 11:40 PST` — Session #10 (P0 OAuth Refresh Resilience + 12-Issue UX Audit & 4-Tab Native App Redesign)
+- Fixed P0 OAuth `refresh_token` Cloud Run bug (`/api/session` HTTP 500 when expired token refresh hit Astro form-CSRF 403 or omitted `user_id` on refresh response): added `HevyRefreshTokenResponseSchema`, JSON-first refresh with form fallback, graceful `try/catch` in `resolveHevyClientForUser`, rotated token write-back into `rtr_hevy_vault` cookie, and post-session `?hevy=connected` validation + URL cleanup.
+- Resolved all 12 UX audit defects and restructured the UI into a 4-destination native app (`Import`, `Routines`, `Gyms`, `Activity`) with desktop segmented nav + mobile fixed bottom bar (`<= 760px`, `44px+` tap targets), unified mutually-exclusive status toast, distinct native fallback deduplication + 1-tap `Merge Sets`, synchronous client URL allowlist validation, non-intrusive gym preservation across samples, Pre-Sync Review Sheet with automatic `Protected` lock on `"All"` / mega-routines (`>= 25` exercises), and collapsed `Technical & Hevy REST API Details` disclosure (`31/31` tests passing).
 
 ### `2026-12-23 11:22 PST` — Session #9 (Append-to-Routine Mode, Short Names, 150-Set Cap & Compound Reel Parser)
 - Added 3 sync modes in `/api/hevy/routines/sync` & `ReelToRackStudio.tsx`: `Create New Routine`, **`Append to Existing Routine`** (preserving all previous exercises in the chosen routine, deduplicating by `exercise_template_id`, offsetting `superset_id`, and guarding Hevy's `150-set` routine cap), and `Replace Routine Slot` (all backed by 1-Tap Undo snapshots).

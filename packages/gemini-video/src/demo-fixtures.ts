@@ -13,16 +13,17 @@ export interface SampleWorkoutScenario {
 export const SAMPLE_WORKOUT_SCENARIOS: readonly SampleWorkoutScenario[] = [
   {
     id: "demo-youtube-science-push",
-    badge: "YouTube Breakdown · Custom Move + Stack Adaptation",
-    title: "Science-Based Push & Arm Hypertrophy",
+    badge: "YouTube · Custom Move",
+    title: "Lengthened Push & Arm Hypertrophy",
     subtitle:
-      "Demonstrates Native Hevy matching + auto-minting 'Katana Cable Tricep Extension' + EZ-Bar swap on Neighborhood/Hotel gyms.",
+      "Matches standard lifts to Hevy's library, mints Katana Cable Tricep Extension, and adapts EZ-Bar work.",
     recommendedGymPresetId: "commercial-no-ez-10stack",
     agenticStepsPreview: [
-      "Normalized YouTube URI -> Gemini 4 Hydrogen (Agentic Timeline Mode)",
-      "00:22 — Matched 'Incline DB Bench Press' -> Official Hevy ID 07B38369",
-      "03:14 — Detected novel dual-cable angle 'Katana Cable Tricep Extension' -> Drafted Custom Exercise (machine / triceps)",
-      "06:40 — Detected 'EZ-Bar Skullcrusher' -> Flagged for Gym Hardware Adapter"
+      "Normalized YouTube URI → Gemini 4 Hydrogen (Agentic Timeline Mode)",
+      "00:22 — Matched 'Incline Bench Press (Dumbbell)' → Hevy ID 07B38369",
+      "03:14 — Matched 'Lateral Raise (Cable)' → Hevy ID BD759E7A",
+      "04:48 — Drafted Custom Exercise 'Katana Cable Tricep Extension' (machine / triceps)",
+      "06:40 — Adapted 'EZ-Bar Skullcrusher' for active gym equipment"
     ],
     extract: {
       sourcePlatform: "youtube",
@@ -151,16 +152,16 @@ export const SAMPLE_WORKOUT_SCENARIOS: readonly SampleWorkoutScenario[] = [
   },
   {
     id: "demo-ig-reel-bear-complex",
-    badge: "IG Reel · Chained Complex + Bottleneck Pacing",
-    title: "Saved IG Reel: DB Bear Complex & Bayesian Arm Conditioning",
+    badge: "IG Reel · 3-Move Complex",
+    title: "DB Bear Complex & Bayesian Pull",
     subtitle:
-      "Mints a 3-lift Chained Complex (3x mechanical tonnage, Overhead Press bottleneck pacing) + 'Bayesian Cable Curl'.",
+      "Creates a 3-lift chained complex paced by Overhead Press alongside Bayesian Cable Curl.",
     recommendedGymPresetId: "commercial-full",
     agenticStepsPreview: [
       "Gemini 4 Static 1-FPS Frame Inspection (38s Reel)",
-      "00:04 — Identified 3-phase Chained Complex (DB RDL -> Hang Clean -> Push Press); bottleneck = Shoulders",
-      "00:21 — Identified stretched-position 'Bayesian Cable Curl' -> Custom Exercise Candidate",
-      "00:31 — Matched 'Chest Supported Incline Row (Dumbbell)' -> Official Hevy ID 914F3A96"
+      "00:04 — Identified 3-phase Chained Complex (DB RDL → Hang Clean → Push Press); bottleneck = Shoulders",
+      "00:19 — Matched 'Chest Supported Incline Row (Dumbbell)' → Hevy ID 914F3A96",
+      "00:29 — Identified stretched-position 'Bayesian Cable Curl' → Custom Exercise Candidate"
     ],
     extract: {
       sourcePlatform: "instagram_reel",
@@ -250,16 +251,16 @@ export const SAMPLE_WORKOUT_SCENARIOS: readonly SampleWorkoutScenario[] = [
   },
   {
     id: "demo-youtube-megagym-legs",
-    badge: "Travel Adaptation · Mega-Gym Video -> 50-lb Hotel Gym",
-    title: "Mega-Gym Leg Day -> Auto-Adapted for 50-lb Hotel Gym",
+    badge: "Travel · 50-lb Hotel Swap",
+    title: "Mega-Gym Leg Day → Hotel Adaptation",
     subtitle:
-      "Shows a machine-heavy YouTube leg workout (Pendulum Squat + 225-lb Barbell RDL + Seated Leg Curl) cleanly re-compiling for a Hotel Gym.",
+      "Re-compiles Pendulum Squat, 225-lb Barbell RDL, and Seated Leg Curl for a 50-lb Hotel Gym.",
     recommendedGymPresetId: "hotel-50lb-10stack",
     agenticStepsPreview: [
-      "Extracted 4 Mega-Gym Leg Exercises from YouTube Video",
-      "Applied Active Gym Profile: Hotel Fitness Center (DBs <= 50 lb + 10-lb Cable)",
-      "Swapped Pendulum Squat -> Bulgarian Split Squat (50 lb x 10-15 slow eccentric)",
-      "Swapped 225-lb Barbell RDL -> Single Leg Romanian Deadlift (Dumbbell) (50 lb x 10-15)"
+      "Extracted 4 Leg Exercises from YouTube Video",
+      "Applied Active Gym Profile: Hotel Fitness Center (DBs ≤ 50 lb + 10-lb Cable)",
+      "00:05 — Swapped Pendulum Squat → Bulgarian Split Squat (50 lb × 10–15)",
+      "00:21 — Swapped 225-lb Barbell RDL → Single Leg Romanian Deadlift (Dumbbell)"
     ],
     extract: {
       sourcePlatform: "youtube_short",
@@ -367,7 +368,7 @@ export const SAMPLE_WORKOUT_SCENARIOS: readonly SampleWorkoutScenario[] = [
 
 export const DEMO_SCANNED_HOTEL_GYM: GymProfile = {
   id: "scanned-marriott-hotel",
-  name: "Scanned: Marriott Courtyard Gym (15s Video)",
+  name: "Marriott Courtyard Gym (15s Scan)",
   source: "video_scan",
   unitSystem: "lb",
   availableCategories: ["none", "dumbbell", "machine"],

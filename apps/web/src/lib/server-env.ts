@@ -152,19 +152,41 @@ export async function resolveHevyClientForUser(hevyUserId?: string | null): Prom
         clientId &&
         clientSecret
       ) {
-        const refreshed = await refreshHevyAccessToken({
-          refreshToken: record.refreshToken,
-          clientId,
-          clientSecret
-        });
-        record = {
-          ...record,
-          accessToken: refreshed.access_token,
-          refreshToken: refreshed.refresh_token || record.refreshToken,
-          expiresAtMs: Date.now() + refreshed.expires_in * 1000,
-          updatedAtIso: new Date().toISOString()
-        };
-        await store.saveHevyTokens(record);
+        try {
+          const refreshed = await refreshHevyAccessToken({
+            refreshToken: record.refreshToken,
+            clientId,
+            clientSecret
+          });
+          record = {
+            ...record,
+            accessToken: refreshed.access_token,
+            refreshToken: refreshed.refresh_token || record.refreshToken,
+            expiresAtMs: Date.now() + refreshed.expires_in * 1000,
+            updatedAtIso: new Date().toISOString()
+          };
+          await store.saveHevyTokens(record);
+          // Persist rotated refresh_token back into encrypted HttpOnly vault cookie so restarts stay authenticated!
+          try {
+            const jar = await cookies();
+            jar.set(HEVY_VAULT_COOKIE_NAME, encryptVaultCookieValue(record), {
+              httpOnly: true,
+              sameSite: "lax",
+              secure: Boolean(process.env.K_SERVICE),
+              path: "/",
+              maxAge: 60 * 60 * 24 * 30
+            });
+          } catch {
+            // cookies().set may not be available in all RSC contexts; store already updated
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "";
+          console.warn("[hevy-oauth-refresh] token refresh failed, falling back gracefully:", msg.slice(0, 180));
+          if (msg.includes("(400)") || msg.includes("(401)") || msg.includes("invalid_grant")) {
+            await store.deleteHevyTokens(hevyUserId).catch(() => undefined);
+          }
+          return null;
+        }
       }
       return {
         client: new HevyApiClient({ type: "oauth_bearer", accessToken: record.accessToken }),
