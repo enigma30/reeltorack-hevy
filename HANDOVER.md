@@ -6,8 +6,8 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-22T18:08:00-08:00`
-- **Active Phase:** **Production Live (`T-000`..`T-021` Verified & Deployed)**
+- **Last Updated:** `2026-12-22T18:34:00-08:00`
+- **Active Phase:** **Production Live (`T-000`..`T-021` Verified & Deployed — Revision `reeltorack-hevy-00006-fb9`)**
 - **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app`
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
 - **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, optionally set a server `GEMINI_API_KEY` (or use BYOK in the top bar), and run a live mobile Hevy routine sync.
@@ -53,6 +53,10 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-22 18:34 PST` — Session #7 (OAuth Vault Resilience & Hevy Free-Tier 4-Routine Slot Replacement)
+- Added `ResilientReelToRackStore` + AES-256-GCM encrypted `HttpOnly` cookie vault (`rtr_hevy_vault`) so Hevy OAuth connections persist cleanly across Cloud Run cold starts even when Firestore API is disabled (`6517612`).
+- Handled Hevy Free-tier's 4-routine cap (`403 routine-limit-exceeded` with no `DELETE /v1/routines/{id}` endpoint): added `HevyRoutineLimitExceededError`, `GET /v1/routines` slot listing, an inline 1-click Routine Slot Replacement Picker (`PUT /v1/routines/{routineId}` stripping read-only `folder_id`), and pre-overwrite backup snapshots persisted to both server storage and browser `localStorage` (`reeltorack_hevy_state_v1`) for 1-Tap Undo (`c573179`, `28/28` unit + route tests passing, live on `reeltorack-hevy-00006-fb9`).
 
 ### `2026-12-22 18:08 PST` — Session #6 (Clean Standalone Product Copy & Docs Polish)
 - Scrubbed all development planning notes so all repository documentation, UI labels, environment templates, and tests present `ReelToRack for Hevy` as a clean standalone product.
