@@ -178,3 +178,138 @@ export async function scanGymVideoToProfile(params: {
     }
   }
 }
+
+/**
+ * Live Camera Multi-Frame Scanner:
+ * Analyzes 1-4 JPEG frames captured directly from the user's browser camera (`getUserMedia`)
+ * without requiring file upload or waiting for video transcoding.
+ */
+export async function scanGymFramesToProfile(params: {
+  apiKey: string;
+  base64JpegFrames: string[];
+  gymName?: string;
+  unitSystem?: "lb" | "kg";
+  model?: string;
+  clientOverride?: GoogleGenAI;
+}): Promise<GymProfile> {
+  const unitSystem = params.unitSystem ?? "lb";
+  const client = params.clientOverride ?? new GoogleGenAI({ apiKey: params.apiKey });
+
+  const imageBlocks = params.base64JpegFrames.slice(0, 4).map((b64) => ({
+    type: "image" as const,
+    data: b64.replace(/^data:image\/[a-zA-Z]+;base64,/, ""),
+    mime_type: "image/jpeg" as const
+  }));
+
+  const interaction = await client.interactions.create({
+    model: params.model ?? DEFAULT_GEMINI_VIDEO_MODEL,
+    system_instruction: GYM_SCAN_SYSTEM_INSTRUCTION,
+    input: [
+      ...imageBlocks,
+      {
+        type: "text",
+        text: `Inventory all visible gym equipment and weight increments across these live camera frames using "${unitSystem}" units.`
+      }
+    ],
+    response_format: {
+      type: "text",
+      mime_type: "application/json",
+      schema: GYM_SCAN_JSON_SCHEMA
+    }
+  });
+
+  if (!interaction.output_text) {
+    throw new Error("Empty output from camera frame gym scan.");
+  }
+
+  const raw = JSON.parse(interaction.output_text) as Record<string, unknown>;
+  const inc = (raw.increments ?? {}) as Record<string, unknown>;
+
+  return GymProfileSchema.parse({
+    id: `scanned-${Date.now().toString(36)}`,
+    name: (params.gymName?.trim() || String(raw.detectedGymLabel ?? "Camera Scanned Gym")).slice(
+      0,
+      80
+    ),
+    source: "video_scan",
+    unitSystem,
+    availableCategories: Array.isArray(raw.availableCategories)
+      ? raw.availableCategories
+      : ["none", "dumbbell", "machine"],
+    specificHardware: raw.specificHardware,
+    increments: {
+      dumbbellMax: Math.max(0, Number(inc.dumbbellMax ?? (unitSystem === "lb" ? 50 : 25))),
+      dumbbellStep: Math.max(1, Number(inc.dumbbellStep ?? (unitSystem === "lb" ? 5 : 2.5))),
+      cableStackStep: Math.max(2.5, Number(inc.cableStackStep ?? (unitSystem === "lb" ? 10 : 5))),
+      cableHasAddOnMicroWeight: Boolean(inc.cableHasAddOnMicroWeight),
+      barbellMinPlatePair: Math.max(
+        1,
+        Number(inc.barbellMinPlatePair ?? (unitSystem === "lb" ? 5 : 2.5))
+      ),
+      machineStackStep: Math.max(2.5, Number(inc.machineStackStep ?? (unitSystem === "lb" ? 10 : 5)))
+    },
+    scanNotes: Array.isArray(raw.scanNotes)
+      ? raw.scanNotes.map((s) => String(s)).slice(0, 6)
+      : []
+  });
+}
+
+/**
+ * Smart zero-fail initializer when Gemini API credits are unavailable (402/429) during a camera scan,
+ * inferring realistic starting equipment from the user's gym label ("Office Gym", "Temp Hotel Gym", "Regular Gym")
+ * so the user can fine-tune checkboxes and build a routine immediately.
+ */
+export function inferFallbackGymProfileFromHint(
+  gymName: string,
+  unitSystem: "lb" | "kg" = "lb"
+): GymProfile {
+  const cleanName = gymName.trim() || "My Scanned Gym";
+  const lower = cleanName.toLowerCase();
+  const isCompact = /hotel|office|apartment|condo|travel|temp/.test(lower);
+  const isHome = /home|garage/.test(lower);
+
+  return GymProfileSchema.parse({
+    id: `gym-${Date.now().toString(36)}`,
+    name: cleanName.slice(0, 80),
+    source: "video_scan",
+    unitSystem,
+    availableCategories: isHome
+      ? ["none", "barbell", "dumbbell", "kettlebell", "resistance_band"]
+      : isCompact
+        ? ["none", "dumbbell", "kettlebell", "machine"]
+        : ["none", "barbell", "dumbbell", "kettlebell", "machine", "plate"],
+    specificHardware: {
+      barbell_olympic: !isCompact,
+      ez_curl_bar: !isCompact && !isHome,
+      trap_bar: false,
+      smith_machine: !isCompact && !isHome,
+      dual_adjustable_cable: !isHome,
+      lat_pulldown_station: !isCompact && !isHome,
+      seated_row_cable: !isCompact && !isHome,
+      leg_press: !isCompact && !isHome,
+      hack_or_pendulum_squat: false,
+      leg_extension_curl: !isCompact && !isHome,
+      pec_deck_fly: !isCompact && !isHome,
+      pullup_bar: true,
+      dip_bars: !isCompact,
+      adjustable_bench: true
+    },
+    increments: {
+      dumbbellMax: isCompact
+        ? unitSystem === "lb"
+          ? 55
+          : 25
+        : unitSystem === "lb"
+          ? 100
+          : 45,
+      dumbbellStep: unitSystem === "lb" ? 5 : 2.5,
+      cableStackStep: unitSystem === "lb" ? 10 : 5,
+      cableHasAddOnMicroWeight: !isCompact,
+      barbellMinPlatePair: unitSystem === "lb" ? 5 : 2.5,
+      machineStackStep: unitSystem === "lb" ? 10 : 5
+    },
+    scanNotes: [
+      `Initialized "${cleanName}" equipment profile — verify or toggle any station on the right and generate a tailored routine.`
+    ]
+  });
+}

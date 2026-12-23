@@ -16,6 +16,7 @@ export async function POST(req: NextRequest) {
       skipGymAdaptationSlots?: number[];
       useShortNames?: boolean;
       customRoutineTitle?: string | null;
+      customExerciseTitles?: Record<number, string>;
     };
 
     const extract = VideoWorkoutExtractSchema.parse(body.extract);
@@ -32,7 +33,8 @@ export async function POST(req: NextRequest) {
       slotResolutionOverrides: body.slotResolutionOverrides,
       skipGymAdaptationSlots: body.skipGymAdaptationSlots,
       useShortNames: body.useShortNames ?? true,
-      customRoutineTitle: body.customRoutineTitle
+      customRoutineTitle: body.customRoutineTitle,
+      customExerciseTitles: body.customExerciseTitles
     });
 
     return NextResponse.json({ plan });

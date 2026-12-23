@@ -16,21 +16,28 @@ export async function GET() {
   const ownerId = resolved?.hevyUserId ?? "demo-sandbox-user";
   const usage = await store.getDailyUsage(todayUtcDateKey(), resolved?.hevyUserId);
 
-  const [savedGyms, managedRoutines, snapshots, webhookReceipts, liveRoutines] =
+  const [savedGyms, managedRoutines, snapshots, webhookReceipts, liveRoutines, liveFolders] =
     await Promise.all([
       store.listGymProfiles(ownerId),
       store.listManagedRoutines(ownerId),
       store.listRoutineSnapshots(ownerId),
       store.listWebhookReceipts(ownerId),
-      resolved ? resolved.client.listRoutines(1).catch(() => []) : Promise.resolve([])
+      resolved ? resolved.client.listRoutines(2).catch(() => []) : Promise.resolve([]),
+      resolved ? resolved.client.listRoutineFolders().catch(() => []) : Promise.resolve([])
     ]);
 
   const existingHevyRoutines = liveRoutines.map((r) => ({
     id: r.id,
     title: r.title,
+    folderId: r.folder_id ?? null,
     exerciseCount: r.exercises.length,
     totalSets: r.exercises.reduce((sum, ex) => sum + (ex.sets?.length ?? 0), 0),
     updatedAt: r.updated_at ?? null
+  }));
+
+  const existingHevyFolders = liveFolders.map((f) => ({
+    id: f.id,
+    title: f.title
   }));
 
   return NextResponse.json({
@@ -55,6 +62,7 @@ export async function GET() {
     },
     gyms: [...GYM_PRESETS, ...savedGyms],
     existingHevyRoutines,
+    existingHevyFolders,
     managedRoutines,
     snapshots,
     webhookReceipts

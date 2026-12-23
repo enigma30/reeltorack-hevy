@@ -33,6 +33,12 @@ export async function POST(req: NextRequest) {
       replaceRoutineId?: string | null;
       useShortNames?: boolean;
       customRoutineTitle?: string | null;
+      customExerciseTitles?: Record<number, string>;
+      folderChoice?: {
+        mode: "none" | "existing" | "new";
+        folderId?: number | null;
+        newFolderTitle?: string | null;
+      };
     };
 
     const extract = VideoWorkoutExtractSchema.parse(body.extract);
@@ -61,7 +67,8 @@ export async function POST(req: NextRequest) {
         skipGymAdaptationSlots: body.skipGymAdaptationSlots,
         folderId: 101,
         useShortNames,
-        customRoutineTitle
+        customRoutineTitle,
+        customExerciseTitles: body.customExerciseTitles
       });
 
       const fakeRoutineId = `sandbox-routine-${randomUUID().slice(0, 8)}`;
@@ -127,9 +134,21 @@ export async function POST(req: NextRequest) {
 
     // Live Hevy OAuth / API Sync
     const liveTemplates = await resolved.client.getAllExerciseTemplates();
-    const folderId = resolvedTargetId
-      ? null
-      : await resolved.client.ensureRoutineFolder(BRAND.hevyDefaultFolderTitle);
+    let folderId: number | null = null;
+    let resolvedFolderLabel = "My Routines";
+    if (!resolvedTargetId) {
+      const fc = body.folderChoice;
+      if (!fc || fc.mode === "none") {
+        folderId = null;
+        resolvedFolderLabel = "My Routines";
+      } else if (fc.mode === "existing" && typeof fc.folderId === "number") {
+        folderId = fc.folderId;
+        resolvedFolderLabel = "Selected Folder";
+      } else if (fc.mode === "new" && fc.newFolderTitle?.trim()) {
+        folderId = await resolved.client.ensureRoutineFolder(fc.newFolderTitle.trim());
+        resolvedFolderLabel = fc.newFolderTitle.trim();
+      }
+    }
 
     let plan = compileWorkoutToHevyPlan(extract, gym, {
       liveTemplates,
@@ -137,7 +156,8 @@ export async function POST(req: NextRequest) {
       slotResolutionOverrides: overrides,
       skipGymAdaptationSlots: body.skipGymAdaptationSlots,
       useShortNames,
-      customRoutineTitle
+      customRoutineTitle,
+      customExerciseTitles: body.customExerciseTitles
     });
 
     const mintedCustomTemplateIds: Record<string, string> = {};
@@ -171,7 +191,8 @@ export async function POST(req: NextRequest) {
       skipGymAdaptationSlots: body.skipGymAdaptationSlots,
       mintedCustomTemplateIds,
       useShortNames,
-      customRoutineTitle
+      customRoutineTitle,
+      customExerciseTitles: body.customExerciseTitles
     });
 
     const compiledSetCount = plan.hevyPostRoutinePayload.routine.exercises.reduce(
@@ -411,7 +432,7 @@ export async function POST(req: NextRequest) {
       replacedExistingSlot: Boolean(resolvedTargetId),
       routineId: targetRoutineId,
       routineTitle: targetRoutineTitle,
-      folderTitle: BRAND.hevyDefaultFolderTitle,
+      folderTitle: resolvedFolderLabel,
       mintedCustomExercises: mintedTitles,
       autoFallbackTriggered,
       backupSnapshot,
@@ -421,8 +442,8 @@ export async function POST(req: NextRequest) {
         (resolvedTargetId
           ? `Replaced routine slot in Hevy ("${targetRoutineTitle}") & saved 1-Tap Undo backup of the previous routine — Open Hevy to Train!`
           : autoFallbackTriggered
-            ? `Synced to Hevy folder [${BRAND.hevyDefaultFolderTitle}]! (Free-tier 7-custom-exercise limit reached — automatically mapped extra custom lift to closest native Hevy template + pinned cue note.)`
-            : `Synced to Hevy folder [${BRAND.hevyDefaultFolderTitle}] — Open Hevy to Train!`)
+            ? `Saved "${targetRoutineTitle}" in Hevy (${resolvedFolderLabel})! (7-custom-exercise limit reached — mapped extra lift to closest library exercise + note.)`
+            : `Saved "${targetRoutineTitle}" in Hevy (${resolvedFolderLabel}) — Open Hevy to Train!`)
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to sync routine to Hevy.";

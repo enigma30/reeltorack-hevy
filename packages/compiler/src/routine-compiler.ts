@@ -95,6 +95,8 @@ export interface CompileRoutineOptions {
   useShortNames?: boolean;
   /** Explicit user-edited routine title override */
   customRoutineTitle?: string | null;
+  /** Per-slot custom exercise title overrides edited inline by the user */
+  customExerciseTitles?: Record<number, string>;
 }
 
 /**
@@ -211,11 +213,22 @@ export function compileWorkoutToHevyPlan(
       resolution = withinFreeCap ? "CUSTOM_MINT" : "NATIVE_FALLBACK";
     }
 
+    const userCustomExTitle = options.customExerciseTitles?.[i]?.trim();
+    const effectiveDraft =
+      userCustomExTitle && match.customDraft
+        ? {
+            exercise: {
+              ...match.customDraft.exercise,
+              title: userCustomExTitle.slice(0, 120)
+            }
+          }
+        : match.customDraft;
+
     if (resolution === "CUSTOM_MINT") {
-      const key = match.customDraft.exercise.title.trim().toLowerCase();
+      const key = effectiveDraft.exercise.title.trim().toLowerCase();
       if (!customPayloadsByTitle.has(key)) {
         runningCustomMints += 1;
-        customPayloadsByTitle.set(key, match.customDraft);
+        customPayloadsByTitle.set(key, effectiveDraft);
       }
     }
 
@@ -252,20 +265,20 @@ export function compileWorkoutToHevyPlan(
     const pinnedExerciseNotes = noteParts.join(" — ").slice(0, 950);
 
     // Determine exercise_template_id for Hevy POST /v1/routines
-    const customTitleKey = match.customDraft.exercise.title.trim().toLowerCase();
+    const customTitleKey = effectiveDraft.exercise.title.trim().toLowerCase();
     const mintedId = options.mintedCustomTemplateIds?.[customTitleKey];
     const templateId =
       resolution === "NATIVE_MATCH"
         ? (match.bestTemplate?.id ?? "PENDING_TEMPLATE")
         : resolution === "CUSTOM_MINT"
-          ? (mintedId ?? `PENDING_CUSTOM:${match.customDraft.exercise.title}`)
+          ? (mintedId ?? `PENDING_CUSTOM:${effectiveDraft.exercise.title}`)
           : (match.fallbackNativeTemplate?.id ?? match.bestTemplate?.id ?? "PENDING_TEMPLATE");
 
     const finalDisplayName =
       resolution === "NATIVE_MATCH"
         ? (match.bestTemplate?.title ?? adaptedMovement.rawName)
         : resolution === "CUSTOM_MINT"
-          ? match.customDraft.exercise.title
+          ? effectiveDraft.exercise.title
           : (match.fallbackNativeTemplate?.title ?? adaptedMovement.rawName);
 
     const sets: HevyRoutineSetWrite[] = [];
@@ -314,7 +327,7 @@ export function compileWorkoutToHevyPlan(
       matchScore: match.score,
       matchedTemplate: resolution === "NATIVE_MATCH" ? match.bestTemplate : null,
       fallbackNativeTemplate: match.fallbackNativeTemplate,
-      customDraft: resolution === "NATIVE_MATCH" ? null : match.customDraft,
+      customDraft: resolution === "NATIVE_MATCH" ? null : effectiveDraft,
       gymSwapApplied: swapApplied,
       formattedTimestamp,
       pinnedExerciseNotes,

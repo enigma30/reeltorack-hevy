@@ -6,8 +6,8 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-23T11:40:00-08:00`
-- **Active Phase:** **Production Live (`T-000`..`T-022` — Native 4-Tab Redesign & 12-Issue UX Audit Complete)**
+- **Last Updated:** `2026-12-23T14:32:00-08:00`
+- **Active Phase:** **Production Live (`T-000`..`T-022` — Clean Athletic Light/Dark Theme, Gym Planner & Live Camera Scanner)**
 - **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app`
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
 - **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, optionally set a server `GEMINI_API_KEY` (or use BYOK in the top bar), and run a live mobile Hevy routine sync.
@@ -53,6 +53,11 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-23 14:32 PST` — Session #11 (Hevy-Inspired Neutral Light/Dark Palette, Live Routine/Gym Renaming, Camera Scan & Gym Planner)
+- Replaced neon lime/teal dark palette with a clean, neutral athletic design system modeled after Hevy & Strong: crisp Studio Light (`#F4F5F7` / `#FFFFFF`) and matte Graphite Dark (`#121214` / `#1A1B1F`) modes with a single disciplined Hevy Blue (`#1D7AFC`) action accent and header theme switcher.
+- Added live Hevy routine renaming (`/api/hevy/routines/rename` via `PUT /v1/routines/{id}` with Undo backup), inline custom-exercise title renaming, Hevy Folder picker (`My Routines`, existing folders, or `+ Create New Folder`), and a clear Folders vs. Routines vs. Exercises explainer on the `Routines` tab.
+- Added full Gym roster management (`+ Add Gym` with `Office Gym`, `Regular Gym`, `Temp Hotel Gym`, `Home Garage` quick templates + inline `Rename` + `Delete`), a live `getUserMedia` camera scanner (`Snap Equipment Frame` + `Record 6s Video Pan`), and a `Plan for My Gym` routine generator (`/api/routines/plan`, `32/32` tests passing).
 
 ### `2026-12-23 11:40 PST` — Session #10 (P0 OAuth Refresh Resilience + 12-Issue UX Audit & 4-Tab Native App Redesign)
 - Fixed P0 OAuth `refresh_token` Cloud Run bug (`/api/session` HTTP 500 when expired token refresh hit Astro form-CSRF 403 or omitted `user_id` on refresh response): added `HevyRefreshTokenResponseSchema`, JSON-first refresh with form fallback, graceful `try/catch` in `resolveHevyClientForUser`, rotated token write-back into `rtr_hevy_vault` cookie, and post-session `?hevy=connected` validation + URL cleanup.

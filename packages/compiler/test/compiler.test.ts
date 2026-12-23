@@ -9,6 +9,7 @@ import {
   compileWorkoutToHevyPlan,
   formatShortCustomExerciseTitle,
   formatShortRoutineTitle,
+  generateGymTailoredWorkoutPlan,
   matchMovementToCatalog,
   SEED_HEVY_TEMPLATES
 } from "../src/index.js";
@@ -200,5 +201,28 @@ describe("@reeltorack/compiler Native-First Matcher & Gym-Swap Compiler", () => 
     );
     expect(shortRoutine.length).toBeLessThanOrEqual(34);
     expect(shortRoutine).toContain("[Hotel]");
+  });
+
+  it("generates hardware-accurate workout plans for Office/Hotel gyms and supports inline exercise renaming", () => {
+    const officeGym = {
+      ...getGymPresetById("hotel-50lb-10stack"),
+      id: "gym-office",
+      name: "Office Gym"
+    };
+    const extract = generateGymTailoredWorkoutPlan({
+      gym: officeGym,
+      focus: "full_body",
+      durationMinutes: 30
+    });
+    expect(extract.routineTitle).toBe("Office Gym — Full Body");
+    expect(extract.movements).toHaveLength(3);
+    // Office Gym lacks Olympic Barbell -> zero barbell movements selected!
+    expect(extract.movements.every((m) => m.requiredEquipmentCategory !== "barbell")).toBe(true);
+
+    const plan = compileWorkoutToHevyPlan(SAMPLE_YOUTUBE_EXTRACT, officeGym, {
+      customExerciseTitles: { 1: "My Short Katana Ext" }
+    });
+    expect(plan.slots[1]?.finalDisplayName).toBe("My Short Katana Ext");
+    expect(plan.hevyCustomExercisePayloads[0]?.exercise.title).toBe("My Short Katana Ext");
   });
 });

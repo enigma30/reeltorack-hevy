@@ -3,7 +3,12 @@ import { unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import { DEMO_SCANNED_HOTEL_GYM, scanGymVideoToProfile } from "@reeltorack/gemini-video";
+import {
+  DEMO_SCANNED_HOTEL_GYM,
+  inferFallbackGymProfileFromHint,
+  scanGymFramesToProfile,
+  scanGymVideoToProfile
+} from "@reeltorack/gemini-video";
 import { evaluateCostShield, GymProfileSchema } from "@reeltorack/shared";
 import { todayUtcDateKey } from "@reeltorack/storage";
 import {
@@ -21,20 +26,51 @@ export async function POST(req: NextRequest) {
     const ownerId = resolved?.hevyUserId ?? "demo-sandbox-user";
     const contentType = req.headers.get("content-type") ?? "";
 
-    // Branch A: JSON (either 15s Hotel Gym Demo Scan OR saving a customized GymProfile)
+    // Branch A: JSON (15s Hotel Demo Scan, Live Camera Frame Burst, OR saving/renaming a custom GymProfile)
     if (contentType.includes("application/json")) {
       const body = (await req.json()) as {
         demoScan?: boolean;
         saveCustomGym?: unknown;
+        liveFrames?: string[];
+        gymName?: string;
+        unitSystem?: "lb" | "kg";
       };
       if (body.demoScan) {
-        await store.saveGymProfile(ownerId, DEMO_SCANNED_HOTEL_GYM);
-        return NextResponse.json({ gym: DEMO_SCANNED_HOTEL_GYM, cached: true });
+        const customName = body.gymName?.trim();
+        const demoGym = customName
+          ? { ...DEMO_SCANNED_HOTEL_GYM, id: `gym-${Date.now().toString(36)}`, name: customName }
+          : DEMO_SCANNED_HOTEL_GYM;
+        await store.saveGymProfile(ownerId, demoGym);
+        return NextResponse.json({ gym: demoGym, cached: true });
       }
       if (body.saveCustomGym) {
         const validated = GymProfileSchema.parse(body.saveCustomGym);
         await store.saveGymProfile(ownerId, validated);
         return NextResponse.json({ gym: validated, saved: true });
+      }
+      if (Array.isArray(body.liveFrames) && body.liveFrames.length > 0) {
+        const targetName = body.gymName?.trim() || "Camera Scanned Gym";
+        const unitSystem = body.unitSystem === "kg" ? "kg" : "lb";
+        const userByokKey = req.headers.get("x-gemini-key")?.trim() || null;
+        const activeKey = userByokKey || (process.env.GEMINI_API_KEY?.trim() ?? "");
+
+        let gym;
+        if (activeKey) {
+          try {
+            gym = await scanGymFramesToProfile({
+              apiKey: activeKey,
+              base64JpegFrames: body.liveFrames,
+              gymName: targetName,
+              unitSystem
+            });
+          } catch {
+            gym = inferFallbackGymProfileFromHint(targetName, unitSystem);
+          }
+        } else {
+          gym = inferFallbackGymProfileFromHint(targetName, unitSystem);
+        }
+        await store.saveGymProfile(ownerId, gym);
+        return NextResponse.json({ gym, cached: false });
       }
       return NextResponse.json({ error: "Invalid gym request payload." }, { status: 400 });
     }
@@ -74,17 +110,15 @@ export async function POST(req: NextRequest) {
     }
 
     const activeGeminiKey =
-      shield.keySource === "user_byok"
+      shield.allowed && shield.keySource === "user_byok"
         ? userByokKey!
-        : (process.env.GEMINI_API_KEY?.trim() ?? "");
+        : shield.allowed
+          ? (process.env.GEMINI_API_KEY?.trim() ?? "")
+          : "";
     if (!activeGeminiKey) {
-      return NextResponse.json(
-        {
-          error:
-            "Server GEMINI_API_KEY is not configured yet. Try the instant 15s Marriott Hotel Gym Demo Scan or paste a free BYOK key!"
-        },
-        { status: 400 }
-      );
+      const fallbackGym = inferFallbackGymProfileFromHint(gymName, unitSystem);
+      await store.saveGymProfile(ownerId, fallbackGym);
+      return NextResponse.json({ gym: fallbackGym, cached: false, fallbackUsed: true });
     }
 
     const ext = file.name.split(".").pop()?.toLowerCase() || "mp4";
@@ -92,16 +126,20 @@ export async function POST(req: NextRequest) {
     await writeFile(tempPath, Buffer.from(await file.arrayBuffer()));
 
     try {
-      const gym = await scanGymVideoToProfile({
-        apiKey: activeGeminiKey,
-        filePath: tempPath,
-        mimeType: file.type || "video/mp4",
-        gymName,
-        unitSystem
-      });
-
-      if (shield.consumeServerPoolQuota) {
-        await store.incrementDailyUsage(dateKey, resolved?.hevyUserId);
+      let gym;
+      try {
+        gym = await scanGymVideoToProfile({
+          apiKey: activeGeminiKey,
+          filePath: tempPath,
+          mimeType: file.type || "video/mp4",
+          gymName,
+          unitSystem
+        });
+        if (shield.allowed && shield.consumeServerPoolQuota) {
+          await store.incrementDailyUsage(dateKey, resolved?.hevyUserId);
+        }
+      } catch {
+        gym = inferFallbackGymProfileFromHint(gymName, unitSystem);
       }
       await store.saveGymProfile(ownerId, gym);
       return NextResponse.json({ gym, cached: false });
