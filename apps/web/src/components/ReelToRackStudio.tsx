@@ -7,6 +7,7 @@ import {
   GYM_PRESETS,
   GymProfile,
   HEVY_FREE_TIER_CUSTOM_EXERCISE_LIMIT,
+  HEVY_MAX_SETS_PER_ROUTINE,
   VideoWorkoutExtract
 } from "@reeltorack/shared";
 
@@ -22,6 +23,7 @@ interface ExistingHevyRoutineSummary {
   id: string;
   title: string;
   exerciseCount: number;
+  totalSets?: number;
   updatedAt: string | null;
 }
 
@@ -121,7 +123,12 @@ export function ReelToRackStudio(props: {
     hevyDeepLink?: string;
   } | null>(null);
   const [sessionState, setSessionState] = useState<SessionState | null>(null);
-  const [selectedReplaceRoutineId, setSelectedReplaceRoutineId] = useState<string>("");
+  const [selectedSyncAction, setSelectedSyncAction] = useState<string>("create");
+  const [useShortNames, setUseShortNames] = useState<boolean>(true);
+  const [customRoutineTitle, setCustomRoutineTitle] = useState<string>(
+    props.initialPlan.hevyPostRoutinePayload.routine.title
+  );
+  const [captionFlowInput, setCaptionFlowInput] = useState<string>("");
   const [routineLimitPrompt, setRoutineLimitPrompt] = useState<{
     message: string;
     routines: ExistingHevyRoutineSummary[];
@@ -196,7 +203,8 @@ export function ReelToRackStudio(props: {
       nextExtract: VideoWorkoutExtract,
       nextGym: GymProfile,
       nextOverrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">,
-      nextSkips: number[]
+      nextSkips: number[],
+      nextShortNames: boolean = useShortNames
     ) => {
       const res = await fetch("/api/routines/compile", {
         method: "POST",
@@ -205,17 +213,19 @@ export function ReelToRackStudio(props: {
           extract: nextExtract,
           gymProfile: nextGym,
           slotResolutionOverrides: nextOverrides,
-          skipGymAdaptationSlots: nextSkips
+          skipGymAdaptationSlots: nextSkips,
+          useShortNames: nextShortNames
         })
       });
       const data = (await res.json()) as { plan?: CompiledRoutinePlan; error?: string };
       if (res.ok && data.plan) {
         setPlan(data.plan);
+        setCustomRoutineTitle(data.plan.hevyPostRoutinePayload.routine.title);
       } else if (data.error) {
         setErrorBanner(data.error);
       }
     },
-    [buildHeaders]
+    [buildHeaders, useShortNames]
   );
 
   const handleSelectGym = async (gymId: string) => {
@@ -256,6 +266,7 @@ export function ReelToRackStudio(props: {
       if (res.ok && data.extract && data.plan) {
         setExtract(data.extract);
         setPlan(data.plan);
+        setCustomRoutineTitle(data.plan.hevyPostRoutinePayload.routine.title);
         setAgenticSteps(data.agenticSteps ?? []);
       } else {
         setErrorBanner(data.error ?? "Failed to load demo scenario.");
@@ -282,7 +293,8 @@ export function ReelToRackStudio(props: {
         headers: buildHeaders(true),
         body: JSON.stringify({
           url: videoUrlInput.trim(),
-          gymProfile: activeGym
+          gymProfile: activeGym,
+          useShortNames
         })
       });
       const data = (await res.json()) as {
@@ -316,6 +328,51 @@ export function ReelToRackStudio(props: {
 
       setExtract(data.extract);
       setPlan(data.plan);
+      setCustomRoutineTitle(data.plan.hevyPostRoutinePayload.routine.title);
+      setAgenticSteps(data.agenticSteps ?? []);
+      void refreshSession();
+    } finally {
+      setBusyMessage(null);
+    }
+  };
+
+  const handleExtractFromCaptionFlow = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!captionFlowInput.trim()) return;
+    setErrorBanner(null);
+    setSuccessBanner(null);
+    setSelectedDemoId(null);
+    setSlotOverrides({});
+    setSkipSwapSlots([]);
+    setBusyMessage("Compiling Reel movement flow & short custom exercise names...");
+
+    try {
+      const res = await fetch("/api/video/extract", {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify({
+          textPrompt: captionFlowInput.trim(),
+          sourceUrl: socialClipPrompt?.normalizedUrl ?? null,
+          sourcePlatform:
+            (socialClipPrompt?.platform as "instagram_reel" | "tiktok") ?? "instagram_reel",
+          gymProfile: activeGym,
+          useShortNames
+        })
+      });
+      const data = (await res.json()) as {
+        extract?: VideoWorkoutExtract;
+        plan?: CompiledRoutinePlan;
+        agenticSteps?: string[];
+        error?: string;
+      };
+      if (!res.ok || !data.extract || !data.plan) {
+        setErrorBanner(data.error ?? "Failed to compile Reel exercises.");
+        return;
+      }
+      setSocialClipPrompt(null);
+      setExtract(data.extract);
+      setPlan(data.plan);
+      setCustomRoutineTitle(data.plan.hevyPostRoutinePayload.routine.title);
       setAgenticSteps(data.agenticSteps ?? []);
       void refreshSession();
     } finally {
@@ -361,6 +418,7 @@ export function ReelToRackStudio(props: {
       setSocialClipPrompt(null);
       setExtract(data.extract);
       setPlan(data.plan);
+      setCustomRoutineTitle(data.plan.hevyPostRoutinePayload.routine.title);
       setAgenticSteps(data.agenticSteps ?? []);
       void refreshSession();
     } finally {
@@ -406,18 +464,33 @@ export function ReelToRackStudio(props: {
     });
   }, []);
 
-  const handleSyncToHevy = async (overrideReplaceId?: string | null) => {
+  const handleSyncToHevy = async (overrideAction?: {
+    mode: "create" | "append" | "replace";
+    targetRoutineId?: string | null;
+  }) => {
     setErrorBanner(null);
     setSuccessBanner(null);
-    const targetReplaceId =
-      overrideReplaceId !== undefined
-        ? overrideReplaceId
-        : selectedReplaceRoutineId || null;
+
+    let syncMode: "create" | "append" | "replace" = "create";
+    let targetRoutineId: string | null = null;
+
+    if (overrideAction) {
+      syncMode = overrideAction.mode;
+      targetRoutineId = overrideAction.targetRoutineId ?? null;
+    } else if (selectedSyncAction.startsWith("append:")) {
+      syncMode = "append";
+      targetRoutineId = selectedSyncAction.slice("append:".length);
+    } else if (selectedSyncAction.startsWith("replace:")) {
+      syncMode = "replace";
+      targetRoutineId = selectedSyncAction.slice("replace:".length);
+    }
 
     setBusyMessage(
-      targetReplaceId
-        ? "Backing up existing Hevy routine & updating slot in-place via PUT /v1/routines/{id}..."
-        : "Syncing Custom Exercises & Playable Routine to Hevy..."
+      syncMode === "append"
+        ? "Backing up existing Hevy routine & appending new exercises while keeping previous exercises..."
+        : syncMode === "replace"
+          ? "Backing up existing Hevy routine & replacing slot via PUT /v1/routines/{id}..."
+          : "Syncing Custom Exercises & Playable Routine to Hevy..."
     );
 
     try {
@@ -429,7 +502,10 @@ export function ReelToRackStudio(props: {
           gymProfile: activeGym,
           slotResolutionOverrides: slotOverrides,
           skipGymAdaptationSlots: skipSwapSlots,
-          replaceRoutineId: targetReplaceId
+          syncMode,
+          targetRoutineId,
+          useShortNames,
+          customRoutineTitle: customRoutineTitle.trim() || null
         })
       });
       const data = (await res.json()) as {
@@ -835,44 +911,79 @@ export function ReelToRackStudio(props: {
               </button>
             </form>
 
-            {/* Zero-Fail Video File Uploader (Auto-highlighted when IG/TikTok blocks cloud IP) */}
-            <div className={`upload-bar ${socialClipPrompt ? "highlight" : ""}`}>
-              <div style={{ fontSize: 13 }}>
-                {socialClipPrompt ? (
-                  <>
-                    <strong>📲 {socialClipPrompt.reason}</strong>
-                    {socialClipPrompt.captionHint && (
-                      <div style={{ fontSize: 12, marginTop: 3, opacity: 0.9 }}>
-                        Pre-loaded caption hint: &ldquo;{socialClipPrompt.captionHint.slice(0, 120)}...&rdquo;
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <span style={{ color: "var(--text-secondary)" }}>
-                    Have a saved Instagram Reel, TikTok, or screen recording on your phone/laptop?
-                    Upload the video clip directly via Gemini Files API:
-                  </span>
-                )}
+            {/* Zero-Fail Video File Uploader + Instant Reel Caption / Compound Flow Compiler */}
+            <div
+              className={`upload-bar ${socialClipPrompt ? "highlight" : ""}`}
+              style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 10
+                }}
+              >
+                <div style={{ fontSize: 13 }}>
+                  {socialClipPrompt ? (
+                    <>
+                      <strong>📲 {socialClipPrompt.reason}</strong>
+                      {socialClipPrompt.captionHint && (
+                        <div style={{ fontSize: 12, marginTop: 3, opacity: 0.9 }}>
+                          Pre-loaded caption hint: &ldquo;{socialClipPrompt.captionHint.slice(0, 120)}...&rdquo;
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <span style={{ color: "var(--text-secondary)" }}>
+                      Instagram Reel login-walled or testing a quick compound flow? Upload a saved{" "}
+                      <code>.mp4</code> clip OR paste the Reel caption / exercise chain directly:
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <input
+                    ref={workoutClipInputRef}
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/webm"
+                    style={{ display: "none" }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleUploadWorkoutClip(f);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => workoutClipInputRef.current?.click()}
+                  >
+                    📁 Upload Saved Reel / Clip (.mp4 / .mov)
+                  </button>
+                </div>
               </div>
-              <div>
+
+              <form
+                onSubmit={(e) => void handleExtractFromCaptionFlow(e)}
+                style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
+              >
                 <input
-                  ref={workoutClipInputRef}
-                  type="file"
-                  accept="video/mp4,video/quicktime,video/webm"
-                  style={{ display: "none" }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleUploadWorkoutClip(f);
-                  }}
+                  type="text"
+                  aria-label="Reel Caption or Compound Exercise Flow"
+                  className="text-input"
+                  style={{ flex: 1, minWidth: 240, padding: "8px 12px", fontSize: 13 }}
+                  placeholder="Or paste IG Reel caption / compound flow (e.g. Barbell DL -> Hang Clean -> OHP 4x5; KB Around the World 3x10)"
+                  value={captionFlowInput}
+                  onChange={(e) => setCaptionFlowInput(e.target.value)}
                 />
                 <button
-                  type="button"
+                  type="submit"
                   className="btn"
-                  onClick={() => workoutClipInputRef.current?.click()}
+                  disabled={Boolean(busyMessage) || !captionFlowInput.trim()}
                 >
-                  📁 Upload Saved Reel / Clip (.mp4 / .mov)
+                  ⚡ Compile Reel Flow →
                 </button>
-              </div>
+              </form>
             </div>
           </section>
 
@@ -900,15 +1011,63 @@ export function ReelToRackStudio(props: {
                     Custom Slots: {plan.existingCustomCount} existing + {plan.newCustomMintCount} new /{" "}
                     {HEVY_FREE_TIER_CUSTOM_EXERCISE_LIMIT} Free Cap
                   </span>
+                  <span className="badge-pill badge-emerald">
+                    Sets:{" "}
+                    {plan.hevyPostRoutinePayload.routine.exercises.reduce(
+                      (s, ex) => s + ex.sets.length,
+                      0
+                    )}{" "}
+                    / {HEVY_MAX_SETS_PER_ROUTINE} Routine Cap
+                  </span>
                   {swapCount > 0 && (
                     <span className="badge-pill badge-amber">
                       🔄 {swapCount} Adapted for {plan.gymProfileName}
                     </span>
                   )}
                 </div>
-                <h2 style={{ fontSize: 21, fontWeight: 800 }}>
-                  {plan.hevyPostRoutinePayload.routine.title}
-                </h2>
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: 10,
+                    marginTop: 6,
+                    marginBottom: 4
+                  }}
+                >
+                  <input
+                    type="text"
+                    aria-label="Hevy Routine Name"
+                    className="text-input"
+                    style={{
+                      fontSize: 17,
+                      fontWeight: 800,
+                      padding: "6px 11px",
+                      minWidth: 240,
+                      maxWidth: 380
+                    }}
+                    value={customRoutineTitle}
+                    onChange={(e) => setCustomRoutineTitle(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ fontSize: 12, padding: "6px 10px" }}
+                    onClick={() => {
+                      const next = !useShortNames;
+                      setUseShortNames(next);
+                      void recompileDeterministic(
+                        extract,
+                        activeGym,
+                        slotOverrides,
+                        skipSwapSlots,
+                        next
+                      );
+                    }}
+                  >
+                    {useShortNames ? "✂️ Short Names: ON" : "✂️ Short Names: OFF"}
+                  </button>
+                </div>
                 <p className="subtext">
                   {extract.routineSummary} ({extract.estimatedMinutes} min · {plan.slots.length}{" "}
                   exercises)
@@ -1076,7 +1235,7 @@ export function ReelToRackStudio(props: {
               })}
             </div>
 
-            {/* Free-Tier 4-Routine Cap Auto-Recovery Picker */}
+            {/* Free-Tier 4-Routine Cap Auto-Recovery Picker (Append OR Replace!) */}
             {routineLimitPrompt && (
               <div
                 className="swap-banner"
@@ -1090,7 +1249,7 @@ export function ReelToRackStudio(props: {
               >
                 <div>
                   <div style={{ fontWeight: 800, fontSize: 14.5, marginBottom: 3 }}>
-                    🛡️ Hevy Free-Tier 4-Routine Limit Reached — Pick a Slot to Update In-Place (1-Tap Undo Backed Up!)
+                    🛡️ Hevy Free-Tier 4-Routine Limit Reached — Append (Keep Existing Exercises) or Replace a Slot!
                   </div>
                   <div style={{ fontSize: 13, opacity: 0.95 }}>
                     {routineLimitPrompt.message}
@@ -1098,23 +1257,46 @@ export function ReelToRackStudio(props: {
                 </div>
                 <div className="demo-chips" style={{ marginTop: 0 }}>
                   {routineLimitPrompt.routines.map((r) => (
-                    <button
+                    <div
                       key={r.id}
-                      type="button"
                       className="demo-chip"
-                      disabled={Boolean(busyMessage)}
-                      onClick={() => {
-                        setSelectedReplaceRoutineId(r.id);
-                        void handleSyncToHevy(r.id);
-                      }}
+                      style={{ cursor: "default", display: "flex", flexDirection: "column", gap: 8 }}
                     >
-                      <span className="badge-pill badge-amber">
-                        {r.exerciseCount} exercises · Save Backup &amp; Update
-                      </span>
-                      <div style={{ fontWeight: 700, fontSize: 14.5, marginTop: 6 }}>
-                        🔄 Replace &ldquo;{r.title}&rdquo; →
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
+                        <span className="badge-pill badge-amber">
+                          {r.exerciseCount} exercises · {r.totalSets ?? "—"}/{HEVY_MAX_SETS_PER_ROUTINE} sets
+                        </span>
                       </div>
-                    </button>
+                      <div style={{ fontWeight: 800, fontSize: 15 }}>
+                        &ldquo;{r.title}&rdquo;
+                      </div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 2 }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ fontSize: 12.5, padding: "6px 11px", flex: 1 }}
+                          disabled={Boolean(busyMessage)}
+                          onClick={() => {
+                            setSelectedSyncAction(`append:${r.id}`);
+                            void handleSyncToHevy({ mode: "append", targetRoutineId: r.id });
+                          }}
+                        >
+                          ➕ Append (Keep {r.exerciseCount} Ex)
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ fontSize: 12.5, padding: "6px 11px" }}
+                          disabled={Boolean(busyMessage)}
+                          onClick={() => {
+                            setSelectedSyncAction(`replace:${r.id}`);
+                            void handleSyncToHevy({ mode: "replace", targetRoutineId: r.id });
+                          }}
+                        >
+                          🔄 Replace Slot
+                        </button>
+                      </div>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -1122,27 +1304,38 @@ export function ReelToRackStudio(props: {
 
             <div className="sync-footer">
               <div className="subtext" style={{ flex: 1, minWidth: 240 }}>
-                Pushes custom exercises, sets, hardware-quantized weights &amp; timestamped form
-                cues directly into your Hevy app so you train and log natively in Hevy.
+                Create a new session routine (when under cap / Pro), <strong>Append</strong> new Reel
+                lifts onto an existing routine (keeping previous exercises!), or{" "}
+                <strong>Replace</strong> a slot — every mutation saves a 1-Tap Undo backup.
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
                 {sessionState?.connected &&
                   (sessionState.existingHevyRoutines?.length ?? 0) > 0 && (
                     <select
-                      aria-label="Target Hevy Routine Slot"
+                      aria-label="Target Hevy Routine Sync Mode"
                       className="select-pill"
-                      value={selectedReplaceRoutineId}
-                      onChange={(e) => setSelectedReplaceRoutineId(e.target.value)}
+                      value={selectedSyncAction}
+                      onChange={(e) => setSelectedSyncAction(e.target.value)}
                     >
-                      <option value="">
-                        ➕ Create New Routine ({sessionState.existingHevyRoutines?.length ?? 0}{" "}
+                      <option value="create">
+                        ✨ Create New Routine ({sessionState.existingHevyRoutines?.length ?? 0}{" "}
                         in Hevy)
                       </option>
-                      {sessionState.existingHevyRoutines?.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          🔄 Update Slot: {r.title} (Saves Undo Backup)
-                        </option>
-                      ))}
+                      <optgroup label="➕ Append to Routine (Keeps Previous Exercises)">
+                        {sessionState.existingHevyRoutines?.map((r) => (
+                          <option key={`append:${r.id}`} value={`append:${r.id}`}>
+                            ➕ Append to &ldquo;{r.title}&rdquo; ({r.exerciseCount} ex ·{" "}
+                            {r.totalSets ?? 0}/{HEVY_MAX_SETS_PER_ROUTINE} sets)
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="🔄 Replace Routine Slot (Overwrites with Undo Backup)">
+                        {sessionState.existingHevyRoutines?.map((r) => (
+                          <option key={`replace:${r.id}`} value={`replace:${r.id}`}>
+                            🔄 Replace &ldquo;{r.title}&rdquo; (Saves Undo Backup)
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
                   )}
                 <button
@@ -1153,9 +1346,11 @@ export function ReelToRackStudio(props: {
                   onClick={() => void handleSyncToHevy()}
                 >
                   {sessionState?.connected
-                    ? selectedReplaceRoutineId
-                      ? "🔄 Backup & Update Selected Hevy Routine →"
-                      : `🚀 Sync Routine to Hevy [${BRAND.hevyDefaultFolderTitle}] →`
+                    ? selectedSyncAction.startsWith("append:")
+                      ? "➕ Append Exercises to Selected Hevy Routine →"
+                      : selectedSyncAction.startsWith("replace:")
+                        ? "🔄 Backup & Replace Selected Hevy Routine →"
+                        : `🚀 Sync New Routine to Hevy [${BRAND.hevyDefaultFolderTitle}] →`
                     : "🚀 Simulate Sync to Hevy (or Connect OAuth Top-Right) →"}
                 </button>
               </div>

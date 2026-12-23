@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { GoogleGenAI } from "@google/genai";
 import {
   DEMO_SCANNED_HOTEL_GYM,
+  extractWorkoutFromTextDeterministic,
   extractWorkoutFromYoutubeUrl,
   getSampleWorkoutScenarioById,
   parseWorkoutVideoUrl,
@@ -105,5 +106,29 @@ describe("@reeltorack/gemini-video URL parser, Interactions extractor & Sample W
     expect(getSampleWorkoutScenarioById("demo-ig-reel-bear-complex")?.extract.movements[0]?.isChainedComplex).toBe(true);
     expect(DEMO_SCANNED_HOTEL_GYM.increments.cableStackStep).toBe(10);
     expect(DEMO_SCANNED_HOTEL_GYM.increments.cableHasAddOnMicroWeight).toBe(false);
+  });
+
+  it("deterministically parses chained compound flows (DL -> Clean -> OHP) and Kettlebell Around the Worlds", () => {
+    const complexExtract = extractWorkoutFromTextDeterministic({
+      title: "Barbell Complex: Deadlift + Hang Power Clean + Shoulder to Overhead",
+      descriptionOrCaption: "4x5 unbroken barbell complex",
+      creatorHandle: "@BearFitness",
+      sourcePlatform: "youtube",
+      sourceUrl: "https://www.youtube.com/watch?v=DxghLH1-ajQ"
+    });
+    expect(complexExtract.movements[0]?.isChainedComplex).toBe(true);
+    expect(complexExtract.movements[0]?.rawName).toBe("BB DL -> H.Clean -> OHP");
+    expect(complexExtract.movements[0]?.complexPhases).toHaveLength(3);
+
+    const reelFlow = extractWorkoutFromTextDeterministic({
+      title: "Barbell DL -> Clean -> OHP 4x5; Kettlebell Around the World 3x10",
+      descriptionOrCaption: "",
+      sourcePlatform: "instagram_reel",
+      sourceUrl: "https://www.instagram.com/reel/C9flow123/"
+    });
+    expect(reelFlow.movements).toHaveLength(2);
+    expect(reelFlow.movements[0]?.isChainedComplex).toBe(true);
+    expect(reelFlow.movements[1]?.rawName).toBe("KB Around the World");
+    expect(reelFlow.movements[1]?.primaryMuscle).toBe("abdominals");
   });
 });

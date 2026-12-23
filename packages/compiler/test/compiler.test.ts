@@ -7,6 +7,8 @@ import {
 } from "@reeltorack/shared";
 import {
   compileWorkoutToHevyPlan,
+  formatShortCustomExerciseTitle,
+  formatShortRoutineTitle,
   matchMovementToCatalog,
   SEED_HEVY_TEMPLATES
 } from "../src/index.js";
@@ -158,5 +160,45 @@ describe("@reeltorack/compiler Native-First Matcher & Gym-Swap Compiler", () => 
     expect(plan.slots[1]?.pinnedExerciseNotes).toContain(
       "[Custom Variant: Katana Cable Tricep Extension]"
     );
+  });
+
+  it("shortens compound complex and routine titles cleanly for Hevy mobile screens", () => {
+    const complexShort = formatShortCustomExerciseTitle({
+      orderIndex: 0,
+      rawName: "Barbell Complex: Deadlift + Hang Power Clean + Shoulder to Overhead",
+      canonicalAliases: [],
+      timestampStartSec: 0,
+      isChainedComplex: true,
+      complexPhases: [
+        { phaseName: "Deadlift", primaryMuscle: "hamstrings", isStrengthBottleneck: false },
+        { phaseName: "Hang Power Clean", primaryMuscle: "full_body", isStrengthBottleneck: false },
+        { phaseName: "Shoulder to Overhead", primaryMuscle: "shoulders", isStrengthBottleneck: true }
+      ],
+      movementPattern: "carry_or_complex",
+      resistanceProfile: "mid_range",
+      exerciseType: "weight_reps",
+      requiredEquipmentCategory: "barbell",
+      specificHardwareTag: "barbell_olympic",
+      primaryMuscle: "full_body",
+      secondaryMuscles: ["shoulders", "hamstrings"],
+      supersetGroup: null,
+      restSeconds: 120,
+      warmupSets: 1,
+      workingSets: 4,
+      repRange: { start: 5, end: 6 },
+      durationSeconds: null,
+      prescribedLoad: { value: 95, unit: "lb" },
+      coachingCue: "Pace load by OHP bottleneck."
+    });
+    expect(complexShort).toBe("BB DL -> H.Clean -> OHP");
+
+    const hotelGym = getGymPresetById("hotel-50lb-10stack");
+    const shortRoutine = formatShortRoutineTitle(
+      "Science-Based Push & Arm Hypertrophy Workout | Creator",
+      hotelGym,
+      2
+    );
+    expect(shortRoutine.length).toBeLessThanOrEqual(34);
+    expect(shortRoutine).toContain("[Hotel]");
   });
 });

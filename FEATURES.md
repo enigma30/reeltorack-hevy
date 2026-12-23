@@ -54,9 +54,10 @@ The web app uses **3 focused workspaces** plus a persistent **Top Bar** (`Active
      - Sets, `rep_range`, `rest_seconds`, Superset badge, Hardware-Quantized Starting Weight, and **Pinned Timestamp Coaching Note** (`🎥 01:24 — ...`).
    - Expandable **Hevy REST JSON Payload Inspector** (`POST /v1/exercise_templates` & `POST /v1/routines`).
 
-3. **Free-Tier Custom Exercise Guard (`<= 7` Slots Protection):**
-   - Counts existing `is_custom === true` templates from `GET /v1/exercise_templates`.
-   - If `POST /v1/exercise_templates` returns `403 exceeds-custom-exercise-limit`, ReelToRack catches `403`, maps that slot to its pre-computed closest native `ExerciseTemplate`, prepends `[Custom Variant: ...]` to `notes`, and completes `POST /v1/routines` cleanly.
+3. **Routine Limit & Custom Exercise Guards (`<= 7` Custom Exercises · `4` Free Routines · `150` Sets/Routine):**
+   - Counts existing `is_custom === true` templates from `GET /v1/exercise_templates` and auto-falls back to the closest native template + `[Custom Variant: ...]` note if `POST /v1/exercise_templates` hits `403 exceeds-custom-exercise-limit`.
+   - Applies concise **Short Names** (`<= 34` chars, e.g., `BB DL -> H.Clean -> OHP`, `KB Around the World`) with an inline editable Routine Title.
+   - Supports **3 Sync Modes** (`Create New Routine`, **`Append to Existing Routine`** keeping all previous exercises intact while deduplicating & enforcing Hevy's `150-set` routine cap, and **`Replace Routine Slot`**)—every mutation saving a pre-change backup for **1-Tap Undo**.
 
 ---
 

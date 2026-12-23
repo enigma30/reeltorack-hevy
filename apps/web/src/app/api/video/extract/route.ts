@@ -5,8 +5,11 @@ import { join } from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { compileWorkoutToHevyPlan } from "@reeltorack/compiler";
 import {
+  extractWorkoutFromCaptionOrText,
+  extractWorkoutFromTextDeterministic,
   extractWorkoutFromVideoFile,
   extractWorkoutFromYoutubeUrl,
+  fetchYoutubePublicMetadata,
   getSampleWorkoutScenarioById,
   parseWorkoutVideoUrl,
   probePublicSocialUrl
@@ -110,7 +113,7 @@ export async function POST(req: NextRequest) {
           captionHint
         });
 
-        if (shield.consumeServerPoolQuota) {
+        if (shield.allowed && shield.consumeServerPoolQuota) {
           await store.incrementDailyUsage(dateKey, resolvedHevy?.hevyUserId);
         }
 
@@ -135,15 +138,20 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Branch B: JSON request (Sample Workout Scenario OR YouTube / Social URL)
+    // Branch B: JSON request (Sample Workout Scenario, Direct Caption/Flow Text, OR YouTube / Social URL)
     const body = (await req.json()) as {
       demoScenarioId?: string;
+      textPrompt?: string;
+      sourceUrl?: string | null;
+      sourcePlatform?: "instagram_reel" | "tiktok" | "upload";
       url?: string;
       gymProfile?: unknown;
+      useShortNames?: boolean;
     };
     const gym = body.gymProfile
       ? GymProfileSchema.parse(body.gymProfile)
       : getGymPresetById("commercial-full");
+    const useShortNames = body.useShortNames ?? true;
 
     // 1. Instant $0 Sample Workout Scenario
     if (body.demoScenarioId) {
@@ -154,12 +162,45 @@ export async function POST(req: NextRequest) {
       const liveTemplates = resolvedHevy
         ? await resolvedHevy.client.getAllExerciseTemplates().catch(() => null)
         : null;
-      const plan = compileWorkoutToHevyPlan(demo.extract, gym, { liveTemplates });
+      const plan = compileWorkoutToHevyPlan(demo.extract, gym, {
+        liveTemplates,
+        useShortNames
+      });
       return NextResponse.json({
         status: "READY",
         cached: true,
         agenticSteps: demo.agenticStepsPreview,
         extract: demo.extract,
+        plan
+      });
+    }
+
+    // 1b. Direct Reel Caption / Compound Exercise Flow Text Compiler
+    if (body.textPrompt?.trim()) {
+      const activeKey = userByokKey || (process.env.GEMINI_API_KEY?.trim() ?? "");
+      const { extract, usedGemini } = await extractWorkoutFromCaptionOrText({
+        apiKey: activeKey || null,
+        text: body.textPrompt.trim(),
+        sourcePlatform: body.sourcePlatform ?? "instagram_reel",
+        sourceUrl: body.sourceUrl ?? null
+      });
+      const liveTemplates = resolvedHevy
+        ? await resolvedHevy.client.getAllExerciseTemplates().catch(() => null)
+        : null;
+      const plan = compileWorkoutToHevyPlan(extract, gym, {
+        liveTemplates,
+        useShortNames
+      });
+      return NextResponse.json({
+        status: "READY",
+        cached: !usedGemini,
+        agenticSteps: [
+          usedGemini
+            ? "Gemini 4 Hydrogen parsed Reel caption & compound movement chain"
+            : "Deterministic Biomechanics & Complex Parser compiled Reel movement flow ($0 / 0 tokens)",
+          `Shortened custom titles & compiled ${plan.slots.length} exercises for ${gym.name}`
+        ],
+        extract,
         plan
       });
     }
@@ -177,9 +218,37 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2a. Instagram Reel / TikTok -> Probe public metadata & transition to zero-fail Clip Drop
+    // 2a. Instagram Reel / TikTok -> Probe public metadata; auto-compile if caption has workout cues, else Clip/Caption Rescue
     if (parsedUrl.platform === "instagram_reel" || parsedUrl.platform === "tiktok") {
       const probe = await probePublicSocialUrl(parsedUrl.platform, parsedUrl.normalizedUrl);
+      const combinedCaption = `${probe.titleHint ?? ""} ${probe.captionHint ?? ""}`.trim();
+      const hasRecognizableExercise =
+        combinedCaption.length >= 16 &&
+        /\b(deadlift|clean|press|ohp|squat|around the world|complex|curl|extension|row|pulldown|raise|kettlebell|barbell|dumbbell|rdl)\b/i.test(
+          combinedCaption
+        );
+      if (hasRecognizableExercise) {
+        const extract = extractWorkoutFromTextDeterministic({
+          title: probe.titleHint ?? "IG Reel Workout",
+          descriptionOrCaption: probe.captionHint,
+          sourcePlatform: parsedUrl.platform,
+          sourceUrl: parsedUrl.normalizedUrl
+        });
+        const liveTemplates = resolvedHevy
+          ? await resolvedHevy.client.getAllExerciseTemplates().catch(() => null)
+          : null;
+        const plan = compileWorkoutToHevyPlan(extract, gym, { liveTemplates, useShortNames });
+        return NextResponse.json({
+          status: "READY",
+          cached: true,
+          agenticSteps: [
+            `Extracted public ${parsedUrl.platform === "instagram_reel" ? "Instagram Reel" : "TikTok"} workout caption metadata`,
+            `Compiled ${plan.slots.length} exercises for ${gym.name}`
+          ],
+          extract,
+          plan
+        });
+      }
       return NextResponse.json(probe);
     }
 
@@ -189,7 +258,10 @@ export async function POST(req: NextRequest) {
       const liveTemplates = resolvedHevy
         ? await resolvedHevy.client.getAllExerciseTemplates().catch(() => null)
         : null;
-      const plan = compileWorkoutToHevyPlan(cachedExtract, gym, { liveTemplates });
+      const plan = compileWorkoutToHevyPlan(cachedExtract, gym, {
+        liveTemplates,
+        useShortNames
+      });
       return NextResponse.json({
         status: "READY",
         cached: true,
@@ -202,7 +274,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 2c. Uncached YouTube URL -> Enforce 6-Layer Cost-Shield
+    // 2c. Uncached YouTube URL -> Try Gemini 4 Hydrogen Multimodal Video first (with automatic zero-fail metadata fallback on missing key / 402 / 429)
     const shield = evaluateCostShield(
       {
         isCachedOrDemo: false,
@@ -214,50 +286,75 @@ export async function POST(req: NextRequest) {
       },
       limits
     );
-    if (!shield.allowed) {
-      return NextResponse.json(
-        { error: shield.userMessage, reasonCode: shield.reasonCode },
-        { status: 429 }
-      );
-    }
 
     const activeGeminiKey =
-      shield.keySource === "user_byok"
+      shield.allowed && shield.keySource === "user_byok"
         ? userByokKey!
-        : (process.env.GEMINI_API_KEY?.trim() ?? "");
-    if (!activeGeminiKey) {
-      return NextResponse.json(
-        {
-          error:
-            "Server GEMINI_API_KEY is not set yet. Paste your free Google AI Studio key (top-right BYOK button) or click one of the 3 instant Sample Workouts!",
-          reasonCode: "MISSING_GEMINI_KEY"
-        },
-        { status: 400 }
-      );
-    }
+        : shield.allowed
+          ? (process.env.GEMINI_API_KEY?.trim() ?? "")
+          : "";
 
-    const extract = await extractWorkoutFromYoutubeUrl({
-      apiKey: activeGeminiKey,
-      youtubeUrl: parsedUrl.normalizedUrl
-    });
+    let extract;
+    let traceSteps: string[];
+
+    if (activeGeminiKey) {
+      try {
+        extract = await extractWorkoutFromYoutubeUrl({
+          apiKey: activeGeminiKey,
+          youtubeUrl: parsedUrl.normalizedUrl
+        });
+        if (shield.allowed && shield.consumeServerPoolQuota) {
+          await store.incrementDailyUsage(dateKey, resolvedHevy?.hevyUserId);
+        }
+        traceSteps = [
+          `Gemini 4 Hydrogen (${extract.processingModeUsed === "agentic_timeline" ? "Agentic Timeline Mode" : "Static 1-FPS Mode"}) analyzed YouTube URI directly`,
+          `Cached blueprint in rtr_video_cache for $0 repeat compiles`
+        ];
+      } catch {
+        const ytMeta = await fetchYoutubePublicMetadata(parsedUrl.normalizedUrl);
+        extract = extractWorkoutFromTextDeterministic({
+          title: ytMeta.title,
+          descriptionOrCaption: ytMeta.shortDescription,
+          creatorHandle: ytMeta.authorName,
+          sourcePlatform: parsedUrl.platform,
+          sourceUrl: parsedUrl.normalizedUrl
+        });
+        traceSteps = [
+          `Fetched live YouTube oEmbed & description ("${ytMeta.title.slice(0, 64)}")`,
+          `Compiled movement blueprint via Deterministic Biomechanics & Complex Parser ($0 fallback — add BYOK AI Studio key anytime for visual frame scan)`
+        ];
+      }
+    } else {
+      const ytMeta = await fetchYoutubePublicMetadata(parsedUrl.normalizedUrl);
+      extract = extractWorkoutFromTextDeterministic({
+        title: ytMeta.title,
+        descriptionOrCaption: ytMeta.shortDescription,
+        creatorHandle: ytMeta.authorName,
+        sourcePlatform: parsedUrl.platform,
+        sourceUrl: parsedUrl.normalizedUrl
+      });
+      traceSteps = [
+        `Fetched live YouTube oEmbed & description ("${ytMeta.title.slice(0, 64)}")`,
+        `Compiled movement blueprint via Deterministic Biomechanics & Complex Parser ($0 zero-token mode)`
+      ];
+    }
 
     await store.setCachedVideoExtract(parsedUrl.normalizedUrl, extract);
-    if (shield.consumeServerPoolQuota) {
-      await store.incrementDailyUsage(dateKey, resolvedHevy?.hevyUserId);
-    }
 
     const liveTemplates = resolvedHevy
       ? await resolvedHevy.client.getAllExerciseTemplates().catch(() => null)
       : null;
-    const plan = compileWorkoutToHevyPlan(extract, gym, { liveTemplates });
+    const plan = compileWorkoutToHevyPlan(extract, gym, {
+      liveTemplates,
+      useShortNames
+    });
 
     return NextResponse.json({
       status: "READY",
       cached: false,
       agenticSteps: [
-        `Gemini 4 Hydrogen (${extract.processingModeUsed === "agentic_timeline" ? "Agentic Timeline Mode" : "Static 1-FPS Mode"}) analyzed YouTube URI directly`,
-        `Cached blueprint in rtr_video_cache for $0 repeat compiles`,
-        `Compiled ${plan.slots.length} exercises for ${gym.name}`
+        ...traceSteps,
+        `Compiled ${plan.slots.length} exercises (short mobile naming) for ${gym.name}`
       ],
       extract,
       plan

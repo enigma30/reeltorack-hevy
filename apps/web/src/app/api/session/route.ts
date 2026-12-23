@@ -29,6 +29,7 @@ export async function GET() {
     id: r.id,
     title: r.title,
     exerciseCount: r.exercises.length,
+    totalSets: r.exercises.reduce((sum, ex) => sum + (ex.sets?.length ?? 0), 0),
     updatedAt: r.updated_at ?? null
   }));
 

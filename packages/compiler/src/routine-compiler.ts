@@ -91,6 +91,61 @@ export interface CompileRoutineOptions {
   skipGymAdaptationSlots?: readonly number[];
   /** Map of custom exercise title (lowercase) -> created Hevy template ID after POST /v1/exercise_templates */
   mintedCustomTemplateIds?: Record<string, string>;
+  /** Use concise mobile-friendly titles for routines & custom exercises (default: true) */
+  useShortNames?: boolean;
+  /** Explicit user-edited routine title override */
+  customRoutineTitle?: string | null;
+}
+
+/**
+ * Generates a concise mobile-friendly Hevy Routine title (<= 30 chars, e.g. "Push & Arms", "Comp - BB DL/Clean/OHP")
+ * instead of verbose 80-char YouTube titles.
+ */
+export function formatShortRoutineTitle(
+  rawTitle: string,
+  gym: GymProfile,
+  swapCount: number
+): string {
+  let clean = rawTitle
+    .split("|")[0]!
+    .replace(/#[A-Za-z0-9_]+/g, "")
+    .replace(/\[[^\]]*\]/g, "")
+    .replace(/\([^)]*\)/g, "")
+    .replace(/^(Science-Based|Saved IG Reel:|Uploaded Reel:|YouTube Short:)\s*/i, "")
+    .replace(/\b(Workout|Exercise Demo|Demo|Tutorial|Breakdown|Routine|Explained)\b/gi, "")
+    .replace(/\bKettlebell\b/gi, "KB")
+    .replace(/\bDumbbell\b/gi, "DB")
+    .replace(/\bBarbell\b/gi, "BB")
+    .replace(/\bHypertrophy\b/gi, "Hyp")
+    .replace(/\bConditioning\b/gi, "Cond")
+    .replace(/\bShoulder to Overhead\b/gi, "OHP")
+    .replace(/\bOverhead Press\b/gi, "OHP")
+    .replace(/\bHang Power Clean\b/gi, "Clean")
+    .replace(/\bPower Clean\b/gi, "Clean")
+    .replace(/\bHang Clean\b/gi, "Clean")
+    .replace(/\bDeadlift\b/gi, "DL")
+    .replace(/\s+[+&-]\s+/g, " + ")
+    .replace(/[:!]+/g, " -")
+    .replace(/\s+/g, " ")
+    .replace(/[\s-]+$/, "")
+    .trim();
+
+  if (!clean) clean = "R2R Session";
+  if (clean.length > 28) {
+    clean = clean.slice(0, 28).replace(/[\s+,-]+$/, "").trim();
+  }
+
+  if (swapCount > 0) {
+    const shortGymTag = gym.id.includes("hotel")
+      ? " [Hotel]"
+      : gym.id.includes("home")
+        ? " [Home]"
+        : "";
+    if (shortGymTag && clean.length + shortGymTag.length <= 34) {
+      clean = `${clean}${shortGymTag}`;
+    }
+  }
+  return clean;
 }
 
 /**
@@ -119,7 +174,9 @@ export function compileWorkoutToHevyPlan(
       ? { adaptedMovement: rawMovement, swapApplied: null }
       : adaptMovementForGym(rawMovement, gym);
 
-    const match = matchMovementToCatalog(adaptedMovement, catalog);
+    const match = matchMovementToCatalog(adaptedMovement, catalog, {
+      useShortNames: options.useShortNames ?? true
+    });
     const userOverride = options.slotResolutionOverrides?.[i];
 
     let resolution: "NATIVE_MATCH" | "CUSTOM_MINT" | "NATIVE_FALLBACK";
@@ -251,8 +308,13 @@ export function compileWorkoutToHevyPlan(
   }
 
   const swapCount = slots.filter((s) => s.gymSwapApplied !== null).length;
-  const titleSuffix = swapCount > 0 ? ` (${gym.name})` : "";
-  const routineTitle = `${extract.routineTitle}${titleSuffix}`.slice(0, 135);
+  const useShort = options.useShortNames ?? true;
+  const trimmedCustomTitle = options.customRoutineTitle?.trim();
+  const routineTitle = trimmedCustomTitle
+    ? trimmedCustomTitle.slice(0, 135)
+    : useShort
+      ? formatShortRoutineTitle(extract.routineTitle, gym, swapCount)
+      : `${extract.routineTitle}${swapCount > 0 ? ` (${gym.name})` : ""}`.slice(0, 135);
   const attribution = [
     `Compiled by ${BRAND.name}`,
     extract.creatorHandle ? `Creator: ${extract.creatorHandle}` : null,

@@ -10,6 +10,7 @@ import { ExerciseProgressionRule } from "@reeltorack/progression";
 import {
   BRAND,
   GymProfileSchema,
+  HEVY_MAX_SETS_PER_ROUTINE,
   PutRoutinesRequestSchema,
   VideoWorkoutExtractSchema
 } from "@reeltorack/shared";
@@ -27,7 +28,11 @@ export async function POST(req: NextRequest) {
       gymProfile: unknown;
       slotResolutionOverrides?: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">;
       skipGymAdaptationSlots?: number[];
+      syncMode?: "create" | "append" | "replace";
+      targetRoutineId?: string | null;
       replaceRoutineId?: string | null;
+      useShortNames?: boolean;
+      customRoutineTitle?: string | null;
     };
 
     const extract = VideoWorkoutExtractSchema.parse(body.extract);
@@ -35,7 +40,15 @@ export async function POST(req: NextRequest) {
     const overrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK"> = {
       ...(body.slotResolutionOverrides ?? {})
     };
-    const replaceRoutineId = body.replaceRoutineId?.trim() || null;
+    const resolvedTargetId =
+      body.targetRoutineId?.trim() || body.replaceRoutineId?.trim() || null;
+    const syncMode: "create" | "append" | "replace" = resolvedTargetId
+      ? body.syncMode === "append"
+        ? "append"
+        : "replace"
+      : "create";
+    const useShortNames = body.useShortNames ?? true;
+    const customRoutineTitle = body.customRoutineTitle?.trim() || null;
 
     const store = getStore();
     const session = await getAuthenticatedSession();
@@ -46,7 +59,9 @@ export async function POST(req: NextRequest) {
       const sandboxPlan = compileWorkoutToHevyPlan(extract, gym, {
         slotResolutionOverrides: overrides,
         skipGymAdaptationSlots: body.skipGymAdaptationSlots,
-        folderId: 101
+        folderId: 101,
+        useShortNames,
+        customRoutineTitle
       });
 
       const fakeRoutineId = `sandbox-routine-${randomUUID().slice(0, 8)}`;
@@ -112,7 +127,7 @@ export async function POST(req: NextRequest) {
 
     // Live Hevy OAuth / API Sync
     const liveTemplates = await resolved.client.getAllExerciseTemplates();
-    const folderId = replaceRoutineId
+    const folderId = resolvedTargetId
       ? null
       : await resolved.client.ensureRoutineFolder(BRAND.hevyDefaultFolderTitle);
 
@@ -120,7 +135,9 @@ export async function POST(req: NextRequest) {
       liveTemplates,
       folderId,
       slotResolutionOverrides: overrides,
-      skipGymAdaptationSlots: body.skipGymAdaptationSlots
+      skipGymAdaptationSlots: body.skipGymAdaptationSlots,
+      useShortNames,
+      customRoutineTitle
     });
 
     const mintedCustomTemplateIds: Record<string, string> = {};
@@ -152,18 +169,134 @@ export async function POST(req: NextRequest) {
       folderId,
       slotResolutionOverrides: overrides,
       skipGymAdaptationSlots: body.skipGymAdaptationSlots,
-      mintedCustomTemplateIds
+      mintedCustomTemplateIds,
+      useShortNames,
+      customRoutineTitle
     });
+
+    const compiledSetCount = plan.hevyPostRoutinePayload.routine.exercises.reduce(
+      (sum, ex) => sum + ex.sets.length,
+      0
+    );
+    if (compiledSetCount > HEVY_MAX_SETS_PER_ROUTINE) {
+      return NextResponse.json(
+        {
+          error: `Hevy caps routines at ${HEVY_MAX_SETS_PER_ROUTINE} total sets (this routine has ${compiledSetCount} sets).`
+        },
+        { status: 400 }
+      );
+    }
 
     const nowIso = new Date().toISOString();
     let targetRoutineId: string;
     let targetRoutineTitle: string;
     let backupSnapshot: RoutineSnapshotRecord;
+    let appendedSummary: string | null = null;
 
-    if (replaceRoutineId) {
-      // Back up the existing Hevy routine BEFORE overwriting via PUT /v1/routines/{id} (0 new slots used!)
+    if (resolvedTargetId && syncMode === "append") {
+      // APPEND MODE: Keep all previous exercises in the selected routine & append new ones at the end!
+      const currentRoutines = await resolved.client.listRoutines(3);
+      const existingTarget = currentRoutines.find((r) => r.id === resolvedTargetId);
+      if (!existingTarget) {
+        return NextResponse.json(
+          { error: `Target Hevy routine ${resolvedTargetId} could not be found.` },
+          { status: 404 }
+        );
+      }
+
+      const previousPutBody = convertFetchedRoutineToPutBody(existingTarget);
+      const existingSetCount = previousPutBody.exercises.reduce(
+        (sum, ex) => sum + ex.sets.length,
+        0
+      );
+
+      // Deduplicate by exercise_template_id so re-syncing a reel never duplicates blocks; offset superset_ids
+      const existingIds = new Set(previousPutBody.exercises.map((e) => e.exercise_template_id));
+      const maxExistingSuperset = previousPutBody.exercises.reduce(
+        (maxVal, e) => (e.superset_id != null && e.superset_id > maxVal ? e.superset_id : maxVal),
+        -1
+      );
+      const supersetOffset = maxExistingSuperset + 1;
+
+      const incomingCleaned = PutRoutinesRequestSchema.parse({
+        routine: {
+          title: existingTarget.title,
+          notes: existingTarget.notes ?? null,
+          exercises: plan.hevyPostRoutinePayload.routine.exercises
+        }
+      }).routine.exercises;
+
+      const toAppend = incomingCleaned
+        .filter((ex) => !existingIds.has(ex.exercise_template_id))
+        .map((ex) => ({
+          ...ex,
+          superset_id: ex.superset_id != null ? ex.superset_id + supersetOffset : null
+        }));
+
+      let mergedExercises = [...previousPutBody.exercises, ...toAppend];
+      let updatedExistingCount = 0;
+
+      // If every movement was already in that routine, refresh matching exercises' sets & notes in-place
+      if (toAppend.length === 0) {
+        const incomingById = new Map(
+          incomingCleaned.map((ex) => [ex.exercise_template_id, ex])
+        );
+        mergedExercises = previousPutBody.exercises.map((oldEx) => {
+          const updatedEx = incomingById.get(oldEx.exercise_template_id);
+          if (!updatedEx) return oldEx;
+          updatedExistingCount += 1;
+          return {
+            ...oldEx,
+            notes: updatedEx.notes ?? oldEx.notes,
+            sets: updatedEx.sets
+          };
+        });
+      }
+
+      const combinedSets = mergedExercises.reduce((sum, ex) => sum + ex.sets.length, 0);
+      if (combinedSets > HEVY_MAX_SETS_PER_ROUTINE) {
+        return NextResponse.json(
+          {
+            error: `Cannot append into "${existingTarget.title}": Hevy enforces a ${HEVY_MAX_SETS_PER_ROUTINE}-set cap per routine ("${existingTarget.title}" already has ${existingSetCount} sets; appending would reach ${combinedSets}/${HEVY_MAX_SETS_PER_ROUTINE}). Pick another routine slot!`
+          },
+          { status: 400 }
+        );
+      }
+
+      backupSnapshot = {
+        snapshotId: `snap-${randomUUID().slice(0, 8)}`,
+        hevyRoutineId: resolvedTargetId,
+        hevyUserId: resolved.hevyUserId,
+        reason: "gym_swap",
+        summary: `Backup of "${existingTarget.title}" (${previousPutBody.exercises.length} exercises) before appending`,
+        previousRoutineBody: previousPutBody,
+        createdAtIso: nowIso
+      };
+      await store.saveRoutineSnapshot(backupSnapshot);
+
+      const updatedNotes = [existingTarget.notes, `Updated via ${BRAND.name}`]
+        .filter(Boolean)
+        .join(" · ")
+        .slice(0, 1450);
+
+      const updated = await resolved.client.updateRoutine(resolvedTargetId, {
+        routine: {
+          title: existingTarget.title,
+          notes: updatedNotes || null,
+          exercises: mergedExercises
+        }
+      });
+
+      targetRoutineId = updated.id;
+      targetRoutineTitle = updated.title;
+      appendedSummary =
+        toAppend.length > 0
+          ? `Appended ${toAppend.length} new exercise${toAppend.length === 1 ? "" : "s"} to "${targetRoutineTitle}" (kept all ${previousPutBody.exercises.length} previous exercises · ${combinedSets}/${HEVY_MAX_SETS_PER_ROUTINE} sets) & saved 1-Tap Undo backup!`
+          : `Refreshed ${updatedExistingCount} matching exercise${updatedExistingCount === 1 ? "" : "s"} inside "${targetRoutineTitle}" (kept all ${previousPutBody.exercises.length} exercises · ${combinedSets}/${HEVY_MAX_SETS_PER_ROUTINE} sets)!`;
+    } else if (resolvedTargetId) {
+      // REPLACE MODE: Back up the existing Hevy routine BEFORE overwriting via PUT /v1/routines/{id}
       const currentRoutines = await resolved.client.listRoutines(2);
-      const existingToBackup = currentRoutines.find((r) => r.id === replaceRoutineId);
+      const existingToBackup = currentRoutines.find((r) => r.id === resolvedTargetId);
       const previousPutBody = existingToBackup
         ? convertFetchedRoutineToPutBody(existingToBackup)
         : PutRoutinesRequestSchema.parse({
@@ -176,18 +309,18 @@ export async function POST(req: NextRequest) {
 
       backupSnapshot = {
         snapshotId: `snap-${randomUUID().slice(0, 8)}`,
-        hevyRoutineId: replaceRoutineId,
+        hevyRoutineId: resolvedTargetId,
         hevyUserId: resolved.hevyUserId,
         reason: "gym_swap",
         summary: existingToBackup
           ? `Backup of "${existingToBackup.title}" (before replacing with "${plan.hevyPostRoutinePayload.routine.title}")`
-          : `Pre-update backup of routine ${replaceRoutineId}`,
+          : `Pre-update backup of routine ${resolvedTargetId}`,
         previousRoutineBody: previousPutBody,
         createdAtIso: nowIso
       };
       await store.saveRoutineSnapshot(backupSnapshot);
 
-      const updated = await resolved.client.updateRoutine(replaceRoutineId, {
+      const updated = await resolved.client.updateRoutine(resolvedTargetId, {
         routine: {
           title: plan.hevyPostRoutinePayload.routine.title,
           notes: plan.hevyPostRoutinePayload.routine.notes ?? null,
@@ -203,7 +336,7 @@ export async function POST(req: NextRequest) {
         targetRoutineTitle = created.title;
       } catch (err) {
         if (err instanceof HevyRoutineLimitExceededError) {
-          // Free Hevy accounts cap saved routines at 4: return existing routines for 1-tap slot replacement!
+          // Free Hevy accounts cap saved routines at 4: return existing routines for 1-tap Append OR Replace!
           const currentRoutines = await resolved.client.listRoutines(1);
           return NextResponse.json(
             {
@@ -214,10 +347,11 @@ export async function POST(req: NextRequest) {
                 id: r.id,
                 title: r.title,
                 exerciseCount: r.exercises.length,
+                totalSets: r.exercises.reduce((sum, ex) => sum + (ex.sets?.length ?? 0), 0),
                 updatedAt: r.updated_at ?? null
               })),
               error:
-                "Hevy Free accounts allow up to 4 saved routines. Pick any existing routine slot below to update in-place — we save a full backup first so you can 1-Tap Restore it anytime!"
+                "Hevy Free accounts allow up to 4 saved routines. Append these exercises onto an existing routine (keeping previous exercises intact!) or Replace a slot — both save a 1-Tap Undo backup first!"
             },
             { status: 409 }
           );
@@ -273,7 +407,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       mode: "live_hevy",
-      replacedExistingSlot: Boolean(replaceRoutineId),
+      syncMode,
+      replacedExistingSlot: Boolean(resolvedTargetId),
       routineId: targetRoutineId,
       routineTitle: targetRoutineTitle,
       folderTitle: BRAND.hevyDefaultFolderTitle,
@@ -281,11 +416,13 @@ export async function POST(req: NextRequest) {
       autoFallbackTriggered,
       backupSnapshot,
       hevyDeepLink: BRAND.hevyDeepLinkUri,
-      message: replaceRoutineId
-        ? `Updated routine slot in Hevy ("${targetRoutineTitle}") & saved 1-Tap Undo backup of the previous routine — Open Hevy to Train!`
-        : autoFallbackTriggered
-          ? `Synced to Hevy folder [${BRAND.hevyDefaultFolderTitle}]! (Free-tier 7-custom-exercise limit reached — automatically mapped extra custom lift to closest native Hevy template + pinned cue note.)`
-          : `Synced to Hevy folder [${BRAND.hevyDefaultFolderTitle}] — Open Hevy to Train!`
+      message:
+        appendedSummary ??
+        (resolvedTargetId
+          ? `Replaced routine slot in Hevy ("${targetRoutineTitle}") & saved 1-Tap Undo backup of the previous routine — Open Hevy to Train!`
+          : autoFallbackTriggered
+            ? `Synced to Hevy folder [${BRAND.hevyDefaultFolderTitle}]! (Free-tier 7-custom-exercise limit reached — automatically mapped extra custom lift to closest native Hevy template + pinned cue note.)`
+            : `Synced to Hevy folder [${BRAND.hevyDefaultFolderTitle}] — Open Hevy to Train!`)
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to sync routine to Hevy.";

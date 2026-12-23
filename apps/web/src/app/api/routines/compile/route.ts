@@ -14,6 +14,8 @@ export async function POST(req: NextRequest) {
       gymProfile: unknown;
       slotResolutionOverrides?: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">;
       skipGymAdaptationSlots?: number[];
+      useShortNames?: boolean;
+      customRoutineTitle?: string | null;
     };
 
     const extract = VideoWorkoutExtractSchema.parse(body.extract);
@@ -28,7 +30,9 @@ export async function POST(req: NextRequest) {
     const plan = compileWorkoutToHevyPlan(extract, gym, {
       liveTemplates,
       slotResolutionOverrides: body.slotResolutionOverrides,
-      skipGymAdaptationSlots: body.skipGymAdaptationSlots
+      skipGymAdaptationSlots: body.skipGymAdaptationSlots,
+      useShortNames: body.useShortNames ?? true,
+      customRoutineTitle: body.customRoutineTitle
     });
 
     return NextResponse.json({ plan });

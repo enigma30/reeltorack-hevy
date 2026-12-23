@@ -178,17 +178,129 @@ export interface TemplateMatchResult {
   customDraft: CreateCustomExerciseRequestBody;
 }
 
+function equipmentShortPrefix(cat: HevyEquipmentCategory): string {
+  switch (cat) {
+    case "barbell":
+      return "BB";
+    case "dumbbell":
+      return "DB";
+    case "kettlebell":
+      return "KB";
+    case "plate":
+      return "Plate";
+    case "machine":
+      return "Cable";
+    case "resistance_band":
+      return "Band";
+    default:
+      return "";
+  }
+}
+
+function shortenPhaseToken(phaseName: string): string {
+  const lower = phaseName.trim().toLowerCase();
+  if (lower.includes("romanian deadlift") || /\brdl\b/.test(lower)) return "RDL";
+  if (lower.includes("deadlift") || /\bdl\b/.test(lower)) return "DL";
+  if (lower.includes("hang") && lower.includes("clean")) return "H.Clean";
+  if (lower.includes("clean")) return "Clean";
+  if (
+    lower.includes("shoulder to overhead") ||
+    lower.includes("s2oh") ||
+    lower.includes("overhead press") ||
+    lower.includes("military press") ||
+    lower.includes("push press") ||
+    lower.includes("push jerk") ||
+    /\bohp\b/.test(lower)
+  ) {
+    return "OHP";
+  }
+  if (lower.includes("thruster")) return "Thruster";
+  if (lower.includes("overhead squat")) return "OH Squat";
+  if (lower.includes("front squat")) return "F.Squat";
+  if (lower.includes("squat")) return "Squat";
+  if (lower.includes("snatch")) return "Snatch";
+  if (lower.includes("row")) return "Row";
+  if (lower.includes("lunge")) return "Lunge";
+  return phaseName.trim().slice(0, 12);
+}
+
+/**
+ * Produces a concise mobile-friendly Hevy Custom Exercise title (<= 34 chars)
+ * so compound flows like "Barbell Deadlift -> Hang Power Clean -> Shoulder to Overhead"
+ * display cleanly as "BB DL -> H.Clean -> OHP" without truncating on phone screens.
+ */
+export function formatShortCustomExerciseTitle(movement: ExtractedMovement): string {
+  const eq = normalizeToHevyEquipmentCategory(movement.requiredEquipmentCategory);
+  const eqPrefix = equipmentShortPrefix(eq);
+  const rawTrimmed = movement.rawName.trim();
+
+  if (movement.isChainedComplex) {
+    // Keep famous short named complexes intact (e.g., "DB Bear Complex")
+    if (
+      rawTrimmed.length <= 26 &&
+      /bear complex|man maker|devil press/i.test(rawTrimmed)
+    ) {
+      return rawTrimmed
+        .replace(/^dumbbell\b/i, "DB")
+        .replace(/^barbell\b/i, "BB")
+        .replace(/^kettlebell\b/i, "KB")
+        .trim();
+    }
+    if (movement.complexPhases && movement.complexPhases.length >= 2) {
+      const phases = movement.complexPhases.map((p) => shortenPhaseToken(p.phaseName));
+      const dedupedPhases = phases.filter((p, idx) => idx === 0 || p !== phases[idx - 1]);
+      const chain = dedupedPhases.join(" -> ");
+      const withPrefix = eqPrefix && !chain.toUpperCase().startsWith(eqPrefix.toUpperCase())
+        ? `${eqPrefix} ${chain}`
+        : chain;
+      return withPrefix.slice(0, 36);
+    }
+  }
+
+  // Keep existing concise custom names <= 30 chars untouched (preserves exact deduplication!)
+  if (rawTrimmed.length <= 30 && !/shoulder catch|demonstration|tutorial/i.test(rawTrimmed)) {
+    return rawTrimmed
+      .replace(/^Kettlebell\s+/i, "KB ")
+      .replace(/^Dumbbell\s+/i, "DB ")
+      .replace(/^Barbell\s+/i, "BB ");
+  }
+
+  let shortened = rawTrimmed
+    .replace(/\s*\([^)]*\)\s*/g, " ")
+    .replace(/\bKettlebell\b/gi, "KB")
+    .replace(/\bDumbbell\b/gi, "DB")
+    .replace(/\bBarbell\b/gi, "BB")
+    .replace(/\bOverhead Press\b/gi, "OHP")
+    .replace(/\bShoulder to Overhead\b/gi, "OHP")
+    .replace(/\bRomanian Deadlift\b/gi, "RDL")
+    .replace(/\bDeadlift\b/gi, "DL")
+    .replace(/\bExtension\b/gi, "Ext")
+    .replace(/\bShoulder Catch\b/gi, "Catch")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (shortened.length > 36) {
+    shortened = shortened.slice(0, 36).trim();
+  }
+  return shortened;
+}
+
 export function buildCustomExerciseDraft(
   movement: ExtractedMovement,
-  overrideTitle?: string
+  options?: { overrideTitle?: string; useShortNames?: boolean }
 ): CreateCustomExerciseRequestBody {
   const equipmentCategory = normalizeToHevyEquipmentCategory(movement.requiredEquipmentCategory);
   const dedupedSecondary = Array.from(
     new Set(movement.secondaryMuscles.filter((m) => m !== movement.primaryMuscle))
   );
+  const baseTitle =
+    options?.overrideTitle ??
+    (options?.useShortNames !== false
+      ? formatShortCustomExerciseTitle(movement)
+      : movement.rawName);
   return {
     exercise: {
-      title: (overrideTitle ?? movement.rawName).trim().slice(0, 120),
+      title: baseTitle.trim().slice(0, 120),
       exercise_type: movement.exerciseType,
       equipment_category: equipmentCategory,
       muscle_group: movement.primaryMuscle,
@@ -202,9 +314,12 @@ export function buildCustomExerciseDraft(
  */
 export function matchMovementToCatalog(
   movement: ExtractedMovement,
-  catalog: readonly HevyExerciseTemplate[]
+  catalog: readonly HevyExerciseTemplate[],
+  options?: { useShortNames?: boolean }
 ): TemplateMatchResult {
-  const customDraft = buildCustomExerciseDraft(movement);
+  const customDraft = buildCustomExerciseDraft(movement, {
+    useShortNames: options?.useShortNames
+  });
   if (catalog.length === 0) {
     return {
       isNativeMatch: false,
@@ -215,13 +330,28 @@ export function matchMovementToCatalog(
     };
   }
 
-  const candidatePhrases = [movement.rawName, ...movement.canonicalAliases];
+  const shortTitle = formatShortCustomExerciseTitle(movement);
+  const candidatePhrases = [movement.rawName, shortTitle, ...movement.canonicalAliases];
   const rawLower = movement.rawName.toLowerCase();
 
-  // Check if user already created an exact custom template with this title (deduplication!)
-  const exactExisting = catalog.find(
-    (t) => normalizeExerciseString(t.title) === normalizeExerciseString(movement.rawName)
-  );
+  // Check if user already created an exact custom template with either full or short title (deduplication!)
+  const normRaw = normalizeExerciseString(movement.rawName);
+  const normShort = normalizeExerciseString(shortTitle);
+  const normDraft = normalizeExerciseString(customDraft.exercise.title);
+  const exactExisting = catalog.find((t) => {
+    const nt = normalizeExerciseString(t.title);
+    const titleMatches = nt === normRaw || nt === normShort || nt === normDraft;
+    if (!titleMatches) return false;
+    // Standing KB/Plate Around the World (core/shoulders) must NOT collapse into supine DB Around the World (chest)!
+    if (
+      rawLower.includes("around the world") &&
+      t.primary_muscle_group === "chest" &&
+      movement.primaryMuscle !== "chest"
+    ) {
+      return false;
+    }
+    return true;
+  });
   if (exactExisting) {
     return {
       isNativeMatch: true,

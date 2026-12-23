@@ -6,8 +6,8 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-22T18:50:00-08:00`
-- **Active Phase:** **Production Live (`T-000`..`T-021` Verified & Deployed)**
+- **Last Updated:** `2026-12-23T11:22:00-08:00`
+- **Active Phase:** **Production Live (`T-000`..`T-022` In Live CUJ Verification)**
 - **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app`
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
 - **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, optionally set a server `GEMINI_API_KEY` (or use BYOK in the top bar), and run a live mobile Hevy routine sync.
@@ -53,6 +53,10 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-23 11:22 PST` — Session #9 (Append-to-Routine Mode, Short Names, 150-Set Cap & Compound Reel Parser)
+- Added 3 sync modes in `/api/hevy/routines/sync` & `ReelToRackStudio.tsx`: `Create New Routine`, **`Append to Existing Routine`** (preserving all previous exercises in the chosen routine, deduplicating by `exercise_template_id`, offsetting `superset_id`, and guarding Hevy's `150-set` routine cap), and `Replace Routine Slot` (all backed by 1-Tap Undo snapshots).
+- Added concise mobile-friendly **Short Names** (`formatShortCustomExerciseTitle` -> `BB DL -> H.Clean -> OHP`, `KB Around the World`; `formatShortRoutineTitle` + editable Routine Name input) and resilient YouTube/Instagram Reel compound movement extraction (`31/31` tests passing).
 
 ### `2026-12-22 18:50 PST` — Session #8 (Fix Live Hevy `PUT /v1/routines/{id}` `rep_range: null` 400 Quirk)
 - Fixed live `PUT /v1/routines/{routineId}` failure (`400 {"error":"Expected object, received null"}`): although Hevy's `openapi.json` declares `PutRoutinesRequestSet.rep_range` as `nullable: true`, the live backend Zod validator rejects `"rep_range": null` on warmup/timed/fixed-rep sets.

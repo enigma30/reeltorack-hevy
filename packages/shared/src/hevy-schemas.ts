@@ -2,9 +2,13 @@ import { z } from "zod";
 
 /**
  * Verified against Hevy Public OpenAPI specification (api.hevyapp.com).
- * Free Hevy accounts cap custom exercise templates at 7 (HTTP 403 exceeds-custom-exercise-limit).
+ * - Free Hevy accounts cap custom exercise templates at 7 (HTTP 403 exceeds-custom-exercise-limit).
+ * - Free Hevy accounts cap saved routines at 4 (HTTP 403 routine-limit-exceeded).
+ * - Both Free and Pro accounts cap routines/workouts at 150 total sets.
  */
 export const HEVY_FREE_TIER_CUSTOM_EXERCISE_LIMIT = 7;
+export const HEVY_FREE_TIER_ROUTINE_LIMIT = 4;
+export const HEVY_MAX_SETS_PER_ROUTINE = 150;
 
 export const HevyMuscleGroupSchema = z.enum([
   "abdominals",
