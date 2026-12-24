@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import {
   DEMO_SCANNED_HOTEL_GYM,
-  inferFallbackGymProfileFromHint,
   scanGymFramesToProfile,
   scanGymVideoToProfile
 } from "@reeltorack/gemini-video";
@@ -63,11 +62,26 @@ export async function POST(req: NextRequest) {
               gymName: targetName,
               unitSystem
             });
-          } catch {
-            gym = inferFallbackGymProfileFromHint(targetName, unitSystem);
+          } catch (scanErr) {
+            const detail = scanErr instanceof Error ? scanErr.message : "Vision API error";
+            return NextResponse.json(
+              {
+                error:
+                  detail.includes("402") || detail.includes("credits")
+                    ? "Server Gemini vision credits are currently depleted — mark your gym's missing equipment directly in the checklist (or add your own Gemini API key)."
+                    : "Could not detect gym equipment from camera image — mark missing equipment directly in the checklist."
+              },
+              { status: 503 }
+            );
           }
         } else {
-          gym = inferFallbackGymProfileFromHint(targetName, unitSystem);
+          return NextResponse.json(
+            {
+              error:
+                "No Gemini API key configured for camera vision — mark your gym's missing equipment directly in the checklist."
+            },
+            { status: 503 }
+          );
         }
         await store.saveGymProfile(ownerId, gym);
         return NextResponse.json({ gym, cached: false });
@@ -116,9 +130,13 @@ export async function POST(req: NextRequest) {
           ? (process.env.GEMINI_API_KEY?.trim() ?? "")
           : "";
     if (!activeGeminiKey) {
-      const fallbackGym = inferFallbackGymProfileFromHint(gymName, unitSystem);
-      await store.saveGymProfile(ownerId, fallbackGym);
-      return NextResponse.json({ gym: fallbackGym, cached: false, fallbackUsed: true });
+      return NextResponse.json(
+        {
+          error:
+            "No Gemini API key configured for video scanning — mark your gym's missing equipment directly in the checklist."
+        },
+        { status: 503 }
+      );
     }
 
     const ext = file.name.split(".").pop()?.toLowerCase() || "mp4";
@@ -138,8 +156,17 @@ export async function POST(req: NextRequest) {
         if (shield.allowed && shield.consumeServerPoolQuota) {
           await store.incrementDailyUsage(dateKey, resolved?.hevyUserId);
         }
-      } catch {
-        gym = inferFallbackGymProfileFromHint(gymName, unitSystem);
+      } catch (scanErr) {
+        const detail = scanErr instanceof Error ? scanErr.message : "Vision API error";
+        return NextResponse.json(
+          {
+            error:
+              detail.includes("402") || detail.includes("credits")
+                ? "Server Gemini vision credits are currently depleted — mark your gym's missing equipment directly in the checklist (or add your own Gemini API key)."
+                : "Could not detect gym equipment from video — mark missing equipment directly in the checklist."
+          },
+          { status: 503 }
+        );
       }
       await store.saveGymProfile(ownerId, gym);
       return NextResponse.json({ gym, cached: false });

@@ -1709,9 +1709,12 @@ export function ReelToRackStudio(props: {
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
+                style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}
                 onClick={() => setActiveTab("gyms")}
               >
-                Gym: {activeGym.name} (Edit / Scan) →
+                Gym: {activeGym.name.split("(")[0]!.trim()} (
+                {HARDWARE_LABELS.filter((hw) => !activeGym.specificHardware[hw.key]).length}{" "}
+                missing) →
               </button>
             </div>
 
@@ -2514,244 +2517,192 @@ export function ReelToRackStudio(props: {
             </div>
           </section>
 
-          <div className="two-col">
-            {/* Live Camera & Video Gym Scanner */}
-            <section className="surface-card">
-              <span className="tag-pill tag-brand">Camera Scan</span>
-              <h2 className="section-title" style={{ marginTop: 8 }}>
-                Scan equipment with your camera
-              </h2>
-              <p className="section-sub">
-                Open your phone or laptop camera, pan across the dumbbell rack and cable tower, and
-                prepare a tailored routine for that room.
-              </p>
-
-              <label style={{ display: "block", fontSize: 13, color: "var(--text-secondary)", marginTop: 12 }}>
-                Name for scanned gym
-                <input
-                  type="text"
-                  aria-label="Scanned Gym Name"
-                  className="text-input"
-                  style={{ width: "100%", marginTop: 5, minHeight: 38 }}
-                  placeholder="e.g. Office Gym, Temp Hotel Gym…"
-                  value={cameraGymName}
-                  onChange={(e) => setCameraGymName(e.target.value)}
-                />
-              </label>
-
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
-                {!cameraOpen ? (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={statusNotice?.kind === "loading"}
-                    onClick={() => void handleStartLiveCamera()}
-                  >
-                    Open Live Camera
+          {/* Missing-Equipment Checklist & Weight Caps for Active Gym */}
+          <section className="surface-card">
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8
+              }}
+            >
+              {isRenamingGym ? (
+                <form
+                  onSubmit={(e) => void handleRenameActiveGym(e)}
+                  style={{ display: "flex", gap: 6, flex: 1, flexWrap: "wrap" }}
+                >
+                  <input
+                    type="text"
+                    aria-label="Rename Active Gym"
+                    className="text-input"
+                    style={{ minHeight: 36, fontSize: 15, fontWeight: 700 }}
+                    value={gymRenameDraft}
+                    onChange={(e) => setGymRenameDraft(e.target.value)}
+                  />
+                  <button type="submit" className="btn btn-sm btn-primary">
+                    Save
                   </button>
-                ) : (
                   <button
                     type="button"
-                    className="btn"
+                    className="btn btn-sm"
                     onClick={() => {
-                      stopCameraStream();
-                      setCameraOpen(false);
+                      setIsRenamingGym(false);
+                      setGymRenameDraft(activeGym.name);
                     }}
                   >
-                    Close Camera
+                    Cancel
                   </button>
-                )}
-
-                <input
-                  ref={gymVideoInputRef}
-                  type="file"
-                  accept="video/mp4,video/quicktime,video/webm"
-                  capture="environment"
-                  style={{ display: "none" }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleUploadGymVideo(f);
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={statusNotice?.kind === "loading"}
-                  onClick={() => gymVideoInputRef.current?.click()}
-                >
-                  Upload Video (.mp4 / .mov)
-                </button>
-
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={statusNotice?.kind === "loading"}
-                  onClick={() => void handleRunDemoGymScan()}
-                >
-                  Sample Hotel Scan
-                </button>
-              </div>
-
-              {cameraOpen && (
-                <div className="camera-box">
-                  <video ref={cameraVideoRef} className="camera-video" playsInline muted autoPlay />
-                  {capturedFrames.length > 0 && (
-                    <div className="frame-strip">
-                      {capturedFrames.map((src, idx) => (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          key={idx}
-                          src={src}
-                          alt={`Captured equipment frame ${idx + 1}`}
-                          className="frame-thumb"
-                        />
-                      ))}
-                    </div>
-                  )}
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={handleSnapCameraFrame}
-                    >
-                      Snap Equipment Frame ({capturedFrames.length}/4)
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={isRecordingClip}
-                      onClick={handleRecord6sCameraPan}
-                    >
-                      {isRecordingClip ? "Recording 6s Pan…" : "Record 6s Video Pan"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      onClick={() => void handleAnalyzeCapturedFrames()}
-                    >
-                      Save &amp; Analyze Gym →
-                    </button>
+                </form>
+              ) : (
+                <>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <h2 className="section-title">{activeGym.name}</h2>
+                    {(() => {
+                      const missingCount = HARDWARE_LABELS.filter(
+                        (hw) => !activeGym.specificHardware[hw.key]
+                      ).length;
+                      return missingCount > 0 ? (
+                        <span className="tag-pill tag-warn">
+                          {missingCount} missing · auto-swapped in Reels
+                        </span>
+                      ) : (
+                        <span className="tag-pill tag-ok">All 14 stations available</span>
+                      );
+                    })()}
                   </div>
-                </div>
-              )}
-
-              {activeGym.scanNotes.length > 0 && (
-                <div className="sub-box" style={{ marginTop: 14 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>
-                    Notes — {activeGym.name}
-                  </div>
-                  {activeGym.scanNotes.map((n, i) => (
-                    <div key={i} style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
-                      • {n}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Active Gym Rename, Delete, Plan CTA & Station Toggles */}
-            <section className="surface-card">
-              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                {isRenamingGym ? (
-                  <form
-                    onSubmit={(e) => void handleRenameActiveGym(e)}
-                    style={{ display: "flex", gap: 6, flex: 1 }}
-                  >
-                    <input
-                      type="text"
-                      aria-label="Rename Active Gym"
-                      className="text-input"
-                      style={{ minHeight: 36, fontSize: 15, fontWeight: 700 }}
-                      value={gymRenameDraft}
-                      onChange={(e) => setGymRenameDraft(e.target.value)}
-                    />
-                    <button type="submit" className="btn btn-sm btn-primary">
-                      Save
-                    </button>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     <button
                       type="button"
                       className="btn btn-sm"
                       onClick={() => {
-                        setIsRenamingGym(false);
                         setGymRenameDraft(activeGym.name);
+                        setIsRenamingGym(true);
                       }}
                     >
-                      Cancel
+                      Rename
                     </button>
-                  </form>
-                ) : (
-                  <>
-                    <h2 className="section-title">{activeGym.name}</h2>
-                    <div style={{ display: "flex", gap: 6 }}>
+                    {gyms.length > 1 && (
                       <button
                         type="button"
-                        className="btn btn-sm"
-                        onClick={() => {
-                          setGymRenameDraft(activeGym.name);
-                          setIsRenamingGym(true);
-                        }}
+                        className="btn btn-sm btn-danger"
+                        onClick={() => void handleDeleteActiveGym()}
                       >
-                        Rename
+                        Delete
                       </button>
-                      {gyms.length > 1 && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger"
-                          onClick={() => void handleDeleteActiveGym()}
-                        >
-                          Delete
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        setActiveTab("import");
+                        setBuildMode("gym_plan");
+                        void handleGenerateGymPlan(activeGym, planFocus, planDuration);
+                      }}
+                    >
+                      Prepare a Routine for {activeGym.name.split("(")[0]!.trim()} →
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
 
-              <div style={{ marginTop: 10 }}>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => {
-                    setActiveTab("import");
-                    setBuildMode("gym_plan");
-                    void handleGenerateGymPlan(activeGym, planFocus, planDuration);
-                  }}
-                >
-                  Prepare a Routine for {activeGym.name} →
-                </button>
-              </div>
+            <p className="section-sub" style={{ marginTop: 8 }}>
+              Uncheck any equipment missing at this gym. Whenever you import a YouTube video or
+              Instagram Reel, movements requiring missing stations automatically adapt to your
+              available equipment.
+            </p>
 
-              <div className="two-col" style={{ marginTop: 14, gap: 10 }}>
-                <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                  Max Dumbbell ({activeGym.unitSystem})
-                  <input
-                    type="number"
-                    className="text-input tnum"
-                    style={{ width: "100%", marginTop: 5 }}
-                    value={activeGym.increments.dumbbellMax}
-                    onChange={(e) =>
-                      void handleUpdateIncrement("dumbbellMax", Number(e.target.value || 50))
-                    }
-                  />
-                </label>
-                <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                  Cable Stack Pin Step ({activeGym.unitSystem})
-                  <select
-                    className="text-input tnum"
-                    style={{ width: "100%", marginTop: 5 }}
-                    value={activeGym.increments.cableStackStep}
-                    onChange={(e) =>
-                      void handleUpdateIncrement("cableStackStep", Number(e.target.value))
-                    }
+            {(() => {
+              const missingList = HARDWARE_LABELS.filter(
+                (hw) => !activeGym.specificHardware[hw.key]
+              );
+              if (missingList.length === 0) return null;
+              return (
+                <div className="sub-box" style={{ marginTop: 12 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--status-warn)" }}>
+                    Marked missing at {activeGym.name.split("(")[0]!.trim()} (will auto-adapt):
+                  </div>
+                  <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                    {missingList.map((m) => m.label).join(" · ")}
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div
+              style={{
+                fontWeight: 700,
+                fontSize: 13,
+                marginTop: 16,
+                color: "var(--text-secondary)"
+              }}
+            >
+              Equipment Checklist (uncheck what is missing)
+            </div>
+            <div className="checkbox-grid">
+              {HARDWARE_LABELS.map((hw) => {
+                const available = activeGym.specificHardware[hw.key];
+                return (
+                  <label
+                    key={hw.key}
+                    className={`checkbox-item ${!available ? "is-missing" : ""}`}
                   >
-                    <option value={5}>5 {activeGym.unitSystem}</option>
-                    <option value={10}>10 {activeGym.unitSystem} (Standard Stack)</option>
-                    <option value={15}>15 {activeGym.unitSystem} (Heavy Stack)</option>
-                  </select>
-                </label>
-              </div>
+                    <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <input
+                        type="checkbox"
+                        checked={available}
+                        onChange={() => void handleToggleHardwareBit(hw.key)}
+                      />
+                      <span>{hw.label}</span>
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color: available ? "var(--text-muted)" : "var(--status-warn)"
+                      }}
+                    >
+                      {available ? "Available" : "Missing"}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
 
-              <label className="checkbox-item" style={{ marginTop: 10 }}>
+            <div className="two-col" style={{ marginTop: 16, gap: 10 }}>
+              <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                Max Dumbbell ({activeGym.unitSystem})
+                <input
+                  type="number"
+                  className="text-input tnum"
+                  style={{ width: "100%", marginTop: 5 }}
+                  value={activeGym.increments.dumbbellMax}
+                  onChange={(e) =>
+                    void handleUpdateIncrement("dumbbellMax", Number(e.target.value || 50))
+                  }
+                />
+              </label>
+              <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                Cable Stack Pin Step ({activeGym.unitSystem})
+                <select
+                  className="text-input tnum"
+                  style={{ width: "100%", marginTop: 5 }}
+                  value={activeGym.increments.cableStackStep}
+                  onChange={(e) =>
+                    void handleUpdateIncrement("cableStackStep", Number(e.target.value))
+                  }
+                >
+                  <option value={5}>5 {activeGym.unitSystem}</option>
+                  <option value={10}>10 {activeGym.unitSystem} (Standard Stack)</option>
+                  <option value={15}>15 {activeGym.unitSystem} (Heavy Stack)</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="checkbox-item" style={{ marginTop: 10 }}>
+              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <input
                   type="checkbox"
                   checked={activeGym.increments.cableHasAddOnMicroWeight}
@@ -2760,32 +2711,9 @@ export function ReelToRackStudio(props: {
                   }
                 />
                 <span>5-{activeGym.unitSystem} add-on micro-weight available on cable stacks</span>
-              </label>
-
-              <div
-                style={{
-                  fontWeight: 650,
-                  fontSize: 13,
-                  marginTop: 14,
-                  color: "var(--text-secondary)"
-                }}
-              >
-                Available Stations
-              </div>
-              <div className="checkbox-grid">
-                {HARDWARE_LABELS.map((hw) => (
-                  <label key={hw.key} className="checkbox-item">
-                    <input
-                      type="checkbox"
-                      checked={activeGym.specificHardware[hw.key]}
-                      onChange={() => void handleToggleHardwareBit(hw.key)}
-                    />
-                    <span>{hw.label}</span>
-                  </label>
-                ))}
-              </div>
-            </section>
-          </div>
+              </span>
+            </label>
+          </section>
         </div>
       )}
 

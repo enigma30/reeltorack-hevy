@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextRequest } from "next/server";
 import {
   CostShieldLimits,
@@ -30,6 +30,12 @@ export type SessionPayload = {
   [key: string]: unknown;
 };
 
+export type SignedOAuthStatePayload = {
+  nonce: string;
+  mobileRedirect: string | null;
+  iat: number;
+};
+
 declare global {
   // eslint-disable-next-line no-var
   var __rtrStoreSingleton: ReelToRackStore | undefined;
@@ -41,6 +47,47 @@ export function getEncryptionKey(): string {
     process.env.HEVY_CLIENT_SECRET?.trim() ||
     "reeltorack-dev-local-fallback-32byte-secret-key"
   );
+}
+
+/**
+ * Strict scheme allowlist for native iOS/Android OAuth return deep links.
+ * Permits only `reeltorack://` (standalone builds) and `exp://` (local Expo Go dev).
+ */
+export function sanitizeMobileRedirectUri(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (trimmed.length > 300) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "reeltorack:" || parsed.protocol === "exp:") {
+      return trimmed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function createSignedOAuthState(mobileRedirect: string | null): string {
+  return signSessionCookie<SignedOAuthStatePayload>(
+    {
+      nonce: Math.random().toString(36).slice(2) + Date.now().toString(36),
+      mobileRedirect: sanitizeMobileRedirectUri(mobileRedirect),
+      iat: Date.now()
+    },
+    getEncryptionKey()
+  );
+}
+
+export function verifySignedOAuthState(stateToken: string | null | undefined): SignedOAuthStatePayload | null {
+  const verified = verifySessionCookie<SignedOAuthStatePayload>(stateToken, getEncryptionKey());
+  if (!verified || typeof verified.iat !== "number") return null;
+  if (Date.now() - verified.iat > 15 * 60_000) return null;
+  return {
+    nonce: String(verified.nonce ?? ""),
+    mobileRedirect: sanitizeMobileRedirectUri(verified.mobileRedirect),
+    iat: verified.iat
+  };
 }
 
 export function getStore(): ReelToRackStore {
@@ -63,16 +110,39 @@ export function encryptVaultCookieValue(record: StoredHevyTokenRecord): string {
   return encryptSecret(JSON.stringify(record), getEncryptionKey());
 }
 
+export async function readEncryptedVaultBearerHeader(): Promise<StoredHevyTokenRecord | null> {
+  try {
+    const hdrs = await headers();
+    const auth = hdrs.get("authorization")?.trim() || "";
+    if (!auth.toLowerCase().startsWith("bearer ")) return null;
+    const rawToken = auth.slice(7).trim();
+    if (!rawToken) return null;
+    const json = decryptSecret(rawToken, getEncryptionKey());
+    const parsed = JSON.parse(json) as StoredHevyTokenRecord;
+    if (!parsed?.hevyUserId || !parsed?.accessToken) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function isMobileBearerVaultAuthenticated(): Promise<boolean> {
+  const rec = await readEncryptedVaultBearerHeader();
+  return Boolean(rec);
+}
+
 export async function readEncryptedVaultCookie(): Promise<StoredHevyTokenRecord | null> {
   try {
     const jar = await cookies();
     const raw = jar.get(HEVY_VAULT_COOKIE_NAME)?.value;
-    if (!raw) return null;
-    const json = decryptSecret(raw, getEncryptionKey());
-    return JSON.parse(json) as StoredHevyTokenRecord;
+    if (raw) {
+      const json = decryptSecret(raw, getEncryptionKey());
+      return JSON.parse(json) as StoredHevyTokenRecord;
+    }
   } catch {
-    return null;
+    // Fall through to mobile Bearer vault header
   }
+  return readEncryptedVaultBearerHeader();
 }
 
 export function getCostShieldLimits(): CostShieldLimits {
@@ -113,10 +183,19 @@ export async function getAuthenticatedSession(): Promise<SessionPayload | null> 
   try {
     const jar = await cookies();
     const raw = jar.get(SESSION_COOKIE_NAME)?.value;
-    return verifySessionCookie<SessionPayload>(raw, getEncryptionKey());
+    const cookieSession = verifySessionCookie<SessionPayload>(raw, getEncryptionKey());
+    if (cookieSession) return cookieSession;
   } catch {
-    return null;
+    // Fall through to mobile Bearer vault header
   }
+  const bearerVault = await readEncryptedVaultBearerHeader();
+  if (bearerVault) {
+    return {
+      hevyUserId: bearerVault.hevyUserId,
+      username: bearerVault.username
+    };
+  }
+  return null;
 }
 
 export function createSignedSessionValue(payload: SessionPayload): string {
@@ -134,14 +213,19 @@ export async function resolveHevyClientForUser(hevyUserId?: string | null): Prom
 } | null> {
   const store = getStore();
   if (hevyUserId) {
+    const fromVault = await readEncryptedVaultCookie();
     let record = await store.getHevyTokens(hevyUserId);
-    if (!record) {
-      // Re-hydrate seamlessly across scale-to-zero Cloud Run restarts via AES-256-GCM HttpOnly vault cookie!
-      const fromVault = await readEncryptedVaultCookie();
-      if (fromVault && fromVault.hevyUserId === hevyUserId) {
-        await store.saveHevyTokens(fromVault);
-        record = fromVault;
-      }
+    if (!record && fromVault && fromVault.hevyUserId === hevyUserId) {
+      await store.saveHevyTokens(fromVault);
+      record = fromVault;
+    } else if (
+      record &&
+      fromVault &&
+      fromVault.hevyUserId === hevyUserId &&
+      fromVault.expiresAtMs > record.expiresAtMs
+    ) {
+      await store.saveHevyTokens(fromVault);
+      record = fromVault;
     }
     if (record) {
       const clientId = process.env.HEVY_CLIENT_ID?.trim();
@@ -166,7 +250,6 @@ export async function resolveHevyClientForUser(hevyUserId?: string | null): Prom
             updatedAtIso: new Date().toISOString()
           };
           await store.saveHevyTokens(record);
-          // Persist rotated refresh_token back into encrypted HttpOnly vault cookie so restarts stay authenticated!
           try {
             const jar = await cookies();
             jar.set(HEVY_VAULT_COOKIE_NAME, encryptVaultCookieValue(record), {
@@ -177,7 +260,7 @@ export async function resolveHevyClientForUser(hevyUserId?: string | null): Prom
               maxAge: 60 * 60 * 24 * 30
             });
           } catch {
-            // cookies().set may not be available in all RSC contexts; store already updated
+            // Mobile Bearer vault callers receive rotated vault token via /api/session
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : "";

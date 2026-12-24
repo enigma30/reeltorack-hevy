@@ -6,9 +6,9 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-23T15:31:00-08:00`
-- **Active Phase:** **Production Live (`T-000`..`T-022` + Expo SDK 58 Android Verified + Play Console App `com.reeltorack.hevy` Configured)**
-- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app`
+- **Last Updated:** `2026-12-24T11:16:00-08:00`
+- **Active Phase:** **Production Live (`T-000`..`T-022` + Unified 4-Tab PWA & Android App + Mobile Hevy OAuth + Missing-Equipment Checklist)**
+- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00013-sqw`)
 - **EAS Project:** `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`)
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
 - **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, optionally set a server `GEMINI_API_KEY` (or use BYOK in the top bar), and run a live mobile Hevy routine sync.
@@ -54,6 +54,12 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-24 11:16 PST` — Session #14 (Unified 4-Tab Android & PWA Parity, In-App Mobile Hevy OAuth & Missing-Equipment Checklist)
+- Unified Android (`mobile-expo/App.tsx`) and Web/PWA (`apps/web/src/components/ReelToRackStudio.tsx`) onto the exact same 4-tab architecture (`Build`, `Routines`, `Gyms`, `Activity`) with matching SVG iconography, neutral Light/Dark palette, and mobile header overflow fixes.
+- Added signed native mobile Hevy OAuth deep-link support (`GET /api/hevy/oauth/start?mobile_redirect=reeltorack://oauth` -> `/api/hevy/oauth/callback` -> AES-256-GCM encrypted Bearer vault token persisted in `expo-secure-store`) across `apps/web/src/lib/server-env.ts` and `/api/session` (`34/34` automated tests passing, deployed to `reeltorack-hevy-00013-sqw`).
+- Refactored `Gyms` on both PWA and Android to a fast, `$0`, 100%-accurate **Missing-Equipment Checklist First** flow (`14` station toggles highlighting missing equipment that auto-adapts during Reel/video imports + persistent `AsyncStorage` storage + removal of silent camera fallback on `/api/gyms/scan`).
+- Verified all 4 tabs on macOS Android 14 AVD `sfsg_api34` (`emulator-5554`, `expo-doctor` `20/20`) and built signed production Play Store bundle `versionCode: 3`.
 
 ### `2026-12-23 15:31 PST` — Session #13 (Expo SDK 58 Mobile Upgrade, EAS Linking & Live macOS Android Emulator Verification)
 - Upgraded `mobile-expo` (`com.reeltorack.hevy`) to Expo SDK 58 (`~58.1.5`, React `19.3.0`, React Native `0.88.2`, `react-native-safe-area-context`), linked to EAS project `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`), added `index.js`, `tsconfig.json`, `eas.json` (`development`, `preview` APK, `production` AAB), and `./assets/icon.png`.

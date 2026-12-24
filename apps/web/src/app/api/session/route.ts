@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import { GYM_PRESETS } from "@reeltorack/shared";
 import { todayUtcDateKey } from "@reeltorack/storage";
 import {
+  encryptVaultCookieValue,
   getAuthenticatedSession,
   getCostShieldLimits,
   getStore,
+  isMobileBearerVaultAuthenticated,
   resolveHevyClientForUser
 } from "@/lib/server-env";
 
@@ -12,6 +14,7 @@ export async function GET() {
   const store = getStore();
   const session = await getAuthenticatedSession();
   const resolved = await resolveHevyClientForUser(session?.hevyUserId);
+  const isBearerCaller = await isMobileBearerVaultAuthenticated();
   const limits = getCostShieldLimits();
   const ownerId = resolved?.hevyUserId ?? "demo-sandbox-user";
   const usage = await store.getDailyUsage(todayUtcDateKey(), resolved?.hevyUserId);
@@ -65,6 +68,9 @@ export async function GET() {
     existingHevyFolders,
     managedRoutines,
     snapshots,
-    webhookReceipts
+    webhookReceipts,
+    ...(isBearerCaller && resolved?.tokenRecord
+      ? { mobileVaultToken: encryptVaultCookieValue(resolved.tokenRecord) }
+      : {})
   });
 }

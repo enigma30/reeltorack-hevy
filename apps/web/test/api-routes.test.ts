@@ -8,6 +8,7 @@ import { POST as compilePost } from "../src/app/api/routines/compile/route.js";
 import { GET as oauthStartGet } from "../src/app/api/hevy/oauth/start/route.js";
 import { POST as webhookPost } from "../src/app/api/hevy/webhook/route.js";
 import { GET as shareTargetGet } from "../src/app/share-target/route.js";
+import { sanitizeMobileRedirectUri, verifySignedOAuthState } from "../src/lib/server-env.js";
 import { getGymPresetById } from "@reeltorack/shared";
 
 describe("@reeltorack/web API Route Integration Suite", () => {
@@ -141,6 +142,45 @@ describe("@reeltorack/web API Route Integration Suite", () => {
       expect(goodRes.status).toBe(200);
     } finally {
       process.env.HEVY_CLIENT_SECRET = prevSecret;
+    }
+  });
+
+  it("GET /api/hevy/oauth/start encodes mobile_redirect=reeltorack://oauth in signed state and blocks non-app schemes", async () => {
+    expect(sanitizeMobileRedirectUri("reeltorack://oauth")).toBe("reeltorack://oauth");
+    expect(sanitizeMobileRedirectUri("exp://127.0.0.1:8084/--/oauth")).toBe(
+      "exp://127.0.0.1:8084/--/oauth"
+    );
+    expect(sanitizeMobileRedirectUri("https://evil.example/steal")).toBeNull();
+
+    const prevId = process.env.HEVY_CLIENT_ID;
+    process.env.HEVY_CLIENT_ID = "test_client_id_123";
+    try {
+      const req = new NextRequest(
+        "https://reeltorack-hevy.run.app/api/hevy/oauth/start?mobile_redirect=reeltorack%3A%2F%2Foauth"
+      );
+      const res = await oauthStartGet(req);
+      expect(res.status).toBe(307);
+      const loc = new URL(res.headers.get("location")!);
+      const parsedState = verifySignedOAuthState(loc.searchParams.get("state"));
+      expect(parsedState?.mobileRedirect).toBe("reeltorack://oauth");
+    } finally {
+      process.env.HEVY_CLIENT_ID = prevId;
+    }
+  });
+
+  it("POST /api/gyms/scan refuses to fabricate a default gym from camera frames without active Gemini vision", async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    try {
+      const req = new NextRequest("http://localhost:3000/api/gyms/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ liveFrames: ["dGVzdA=="], gymName: "Bedroom Test" })
+      });
+      const res = await gymScanPost(req);
+      expect(res.status).toBe(503);
+    } finally {
+      if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
     }
   });
 

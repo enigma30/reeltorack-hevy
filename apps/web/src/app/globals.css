@@ -218,9 +218,10 @@ textarea {
 
 .header-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .select-control.gym-header-select {
@@ -950,14 +951,20 @@ details.tech-disclosure > summary::-webkit-details-marker {
 .checkbox-item {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 9px;
-  min-height: 40px;
-  padding: 7px 11px;
+  min-height: 42px;
+  padding: 8px 11px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xs);
   font-size: 13px;
   cursor: pointer;
+}
+
+.checkbox-item.is-missing {
+  border-color: var(--status-warn-border);
+  background: var(--status-warn-bg);
 }
 
 /* Responsive Breakpoints */

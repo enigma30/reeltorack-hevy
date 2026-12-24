@@ -104,17 +104,39 @@ export async function POST(req: NextRequest) {
       await writeFile(tempPath, buf);
 
       try {
-        const extract = await extractWorkoutFromVideoFile({
-          apiKey: activeGeminiKey,
-          filePath: tempPath,
-          mimeType: file.type || "video/mp4",
-          sourcePlatform,
-          sourceUrl,
-          captionHint
-        });
-
-        if (shield.allowed && shield.consumeServerPoolQuota) {
-          await store.incrementDailyUsage(dateKey, resolvedHevy?.hevyUserId);
+        let extract;
+        try {
+          extract = await extractWorkoutFromVideoFile({
+            apiKey: activeGeminiKey,
+            filePath: tempPath,
+            mimeType: file.type || "video/mp4",
+            sourcePlatform,
+            sourceUrl,
+            captionHint
+          });
+          if (shield.allowed && shield.consumeServerPoolQuota) {
+            await store.incrementDailyUsage(dateKey, resolvedHevy?.hevyUserId);
+          }
+        } catch (vidErr) {
+          if (captionHint && captionHint.trim().length >= 6) {
+            extract = extractWorkoutFromTextDeterministic({
+              title: file.name || "Uploaded Workout Clip",
+              descriptionOrCaption: captionHint.trim(),
+              sourcePlatform,
+              sourceUrl
+            });
+          } else {
+            const msg = vidErr instanceof Error ? vidErr.message : "Video analysis error";
+            return NextResponse.json(
+              {
+                error:
+                  msg.includes("402") || msg.includes("credits")
+                    ? "Server Gemini video credits are currently depleted — add your own Gemini API key in the top bar or include the Reel's exercise list below."
+                    : `Could not analyze video clip: ${msg.slice(0, 140)}`
+              },
+              { status: 503 }
+            );
+          }
         }
 
         const liveTemplates = resolvedHevy
