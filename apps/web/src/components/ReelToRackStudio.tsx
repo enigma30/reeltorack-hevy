@@ -1,25 +1,14 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BRAND,
-  CompiledExerciseSlot,
   CompiledRoutinePlan,
   GYM_PRESETS,
   GymProfile,
-  HEVY_FREE_TIER_CUSTOM_EXERCISE_LIMIT,
-  HEVY_FREE_TIER_ROUTINE_LIMIT,
   HEVY_MAX_SETS_PER_ROUTINE,
   VideoWorkoutExtract
 } from "@reeltorack/shared";
-
-interface DemoScenarioMeta {
-  id: string;
-  badge: string;
-  title: string;
-  subtitle: string;
-  recommendedGymPresetId: string;
-}
 
 interface ExistingHevyRoutineSummary {
   id: string;
@@ -46,417 +35,240 @@ interface StoredSnapshotItem {
 
 interface SessionState {
   connected: boolean;
-  authMode: "hevy_oauth" | "dev_api_key" | "sandbox_demo";
-  hevyUserId: string | null;
   username: string | null;
-  profilePic?: string | null;
-  oauthConfigured: boolean;
-  serverGeminiConfigured: boolean;
-  costShield: {
-    maxDailyServerCalls: number;
-    maxDailyUserCalls: number;
-    remainingGlobalCalls: number;
-    remainingUserCalls: number;
-  };
   gyms: GymProfile[];
   existingHevyRoutines?: ExistingHevyRoutineSummary[];
   existingHevyFolders?: ExistingHevyFolderSummary[];
-  managedRoutines: Array<{
-    hevyRoutineId: string;
-    routineTitle: string;
-    gymProfileId: string;
-    updatedAtIso: string;
-  }>;
-  snapshots: StoredSnapshotItem[];
-  webhookReceipts: Array<{
-    workoutId: string;
-    processedAtIso: string;
-    changesSummary: string[];
-    totalMechanicalTonnageKg: number;
-  }>;
 }
 
-type AppDestination = "import" | "routines" | "gyms" | "activity";
-type BuildSourceMode = "video" | "gym_plan";
-type GymPlanFocus = "full_body" | "upper" | "lower" | "push" | "pull" | "conditioning";
+type TabId = "workout" | "routines" | "gym";
+type WorkoutSourceMode = "link" | "generate";
+type GymPlanFocus = "push" | "pull" | "lower" | "upper" | "full_body" | "conditioning";
+type SyncMode = "create" | "append" | "replace";
+type HardwareKey = keyof GymProfile["specificHardware"];
 
-type StatusNotice = {
-  kind: "loading" | "success" | "error";
-  message: string;
-  hevyDeepLink?: string;
-  undoSnapshot?: StoredSnapshotItem;
-  ctaLabel?: string;
-  onCta?: () => void;
-} | null;
+interface LocalPersistedState {
+  activeGymId?: string;
+  gyms?: GymProfile[];
+}
 
+const LOCAL_STATE_KEY = "reeltorack_hevy_state_v1";
 const BYOK_STORAGE_KEY = "rtr_byok_gemini_key_session";
 const THEME_STORAGE_KEY = "rtr_theme_pref_v1";
 
-const HARDWARE_LABELS: Array<{
-  key: keyof GymProfile["specificHardware"];
-  label: string;
-}> = [
-  { key: "barbell_olympic", label: "Olympic Barbell (45 lb)" },
-  { key: "ez_curl_bar", label: "EZ Curl Bar" },
-  { key: "dual_adjustable_cable", label: "Dual Cable Pulley" },
-  { key: "smith_machine", label: "Smith Machine" },
-  { key: "hack_or_pendulum_squat", label: "Pendulum / Hack Squat" },
-  { key: "leg_press", label: "Leg Press" },
-  { key: "leg_extension_curl", label: "Leg Extension & Curl" },
-  { key: "pec_deck_fly", label: "Pec Deck / Rear Delt" },
-  { key: "lat_pulldown_station", label: "Lat Pulldown" },
-  { key: "seated_row_cable", label: "Seated Cable Row" },
-  { key: "pullup_bar", label: "Pull-Up Bar" },
-  { key: "adjustable_bench", label: "Adjustable Bench" }
+const DEFAULT_MY_GYM: GymProfile = {
+  ...GYM_PRESETS[0]!,
+  id: "my-gym-default",
+  name: "My Gym",
+  source: "custom"
+};
+
+const EQUIPMENT_ITEMS: ReadonlyArray<{ key: HardwareKey; label: string; kind: "bar" | "cable" | "machine" | "body" }> = [
+  { key: "barbell_olympic", label: "Barbell", kind: "bar" },
+  { key: "ez_curl_bar", label: "EZ-Bar", kind: "bar" },
+  { key: "trap_bar", label: "Trap Bar", kind: "bar" },
+  { key: "adjustable_bench", label: "Bench", kind: "body" },
+  { key: "dual_adjustable_cable", label: "Cables", kind: "cable" },
+  { key: "lat_pulldown_station", label: "Lat Pulldown", kind: "cable" },
+  { key: "seated_row_cable", label: "Cable Row", kind: "cable" },
+  { key: "smith_machine", label: "Smith", kind: "machine" },
+  { key: "leg_press", label: "Leg Press", kind: "machine" },
+  { key: "hack_or_pendulum_squat", label: "Hack Squat", kind: "machine" },
+  { key: "leg_extension_curl", label: "Leg Ext / Curl", kind: "machine" },
+  { key: "pec_deck_fly", label: "Pec Deck", kind: "machine" },
+  { key: "pullup_bar", label: "Pull-Up Bar", kind: "body" },
+  { key: "dip_bars", label: "Dip Bars", kind: "body" }
 ];
 
-const GYM_PLAN_FOCUSES: Array<{ id: GymPlanFocus; title: string; desc: string }> = [
-  { id: "full_body", title: "Full Body", desc: "Balanced squat/hinge, push & pull" },
-  { id: "upper", title: "Upper Body", desc: "Chest, back, shoulders & arms" },
-  { id: "lower", title: "Lower Body", desc: "Quads, hamstrings, glutes & calves" },
-  { id: "push", title: "Push Session", desc: "Chest, delts & triceps" },
-  { id: "pull", title: "Pull Session", desc: "Lats, upper back & biceps" },
-  { id: "conditioning", title: "Complex & Core", desc: "Chained flow + anti-rotation" }
+const MUSCLE_TILES: ReadonlyArray<{ id: GymPlanFocus; label: string }> = [
+  { id: "push", label: "Push" },
+  { id: "pull", label: "Pull" },
+  { id: "lower", label: "Legs" },
+  { id: "upper", label: "Upper" },
+  { id: "full_body", label: "Full Body" },
+  { id: "conditioning", label: "Core & Flow" }
 ];
 
-const QUICK_GYM_TEMPLATES: Array<{ label: string; basePresetId: string }> = [
-  { label: "Office Gym", basePresetId: "hotel-50lb-10stack" },
-  { label: "Regular Gym", basePresetId: "commercial-full" },
-  { label: "Temp Hotel Gym", basePresetId: "hotel-50lb-10stack" },
-  { label: "Home Garage", basePresetId: "garage-rack" }
-];
+const SUPPORTED_VIDEO_HOSTS = ["youtube.com", "youtu.be", "instagram.com", "tiktok.com"];
 
-function isProtectedMegaRoutine(r: ExistingHevyRoutineSummary): boolean {
-  return r.title.trim().toLowerCase() === "all" || r.exerciseCount >= 25;
-}
-
-function validateSupportedVideoUrlClient(raw: string): { valid: boolean; error?: string } {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return { valid: false, error: "Paste a YouTube, YouTube Shorts, Instagram Reel, or TikTok URL." };
-  }
-  let parsed: URL;
+function isValidVideoUrl(raw: string): boolean {
   try {
-    parsed = new URL(trimmed);
+    const parsed = new URL(raw.trim());
+    const host = parsed.hostname.toLowerCase();
+    return SUPPORTED_VIDEO_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
   } catch {
-    return { valid: false, error: "Enter a valid https:// video link." };
+    return false;
   }
-  const host = parsed.hostname.toLowerCase().replace(/^(www\.|m\.)/, "");
-  const isYoutube = host === "youtube.com" || host === "youtu.be";
-  const isInstagram =
-    host === "instagram.com" && /^\/(reel|reels|p|tv)\/[A-Za-z0-9_-]+/.test(parsed.pathname);
-  const isTiktok = host === "tiktok.com" || host === "vm.tiktok.com";
-
-  if (!isYoutube && !isInstagram && !isTiktok) {
-    return {
-      valid: false,
-      error:
-        "Unsupported domain. Paste a YouTube, YouTube Shorts, Instagram Reel, or TikTok video URL — or upload an .mp4 clip below."
-    };
-  }
-  return { valid: true };
 }
 
-function formatIncrementStepLabel(slot: CompiledExerciseSlot, unit: "lb" | "kg"): string {
-  const eq =
-    slot.matchedTemplate?.equipment ??
-    slot.customDraft?.exercise.equipment_category ??
-    slot.fallbackNativeTemplate?.equipment ??
-    "other";
-  if (eq === "dumbbell") return `${slot.hardwareStepInGymUnit} ${unit} DB step`;
-  if (eq === "barbell") return `${slot.hardwareStepInGymUnit} ${unit} plate jump`;
-  if (eq === "machine") return `${slot.hardwareStepInGymUnit} ${unit} stack pin`;
-  return `${slot.hardwareStepInGymUnit} ${unit} step`;
-}
-
-function cleanDisplayArrows(text: string): string {
+function cleanArrows(text: string): string {
   return text.replace(/\s*->\s*/g, " → ");
 }
 
-function mergeGymsList(
-  presets: readonly GymProfile[],
-  serverGyms: readonly GymProfile[],
-  localGyms: readonly GymProfile[],
-  deletedIds: ReadonlySet<string>
-): GymProfile[] {
-  const byId = new Map<string, GymProfile>();
-  for (const g of presets) {
-    if (!deletedIds.has(g.id)) byId.set(g.id, g);
-  }
-  for (const g of serverGyms) {
-    if (!deletedIds.has(g.id)) byId.set(g.id, g);
-  }
-  for (const g of localGyms) {
-    if (!deletedIds.has(g.id)) byId.set(g.id, g);
-  }
-  return Array.from(byId.values());
+function isProtectedRoutine(r: ExistingHevyRoutineSummary): boolean {
+  return r.title.trim().toLowerCase() === "all" || r.exerciseCount >= 25;
 }
 
-export function ReelToRackStudio(props: {
-  demoScenarios: DemoScenarioMeta[];
-  initialScenarioId: string;
-  initialGym: GymProfile;
-  initialAgenticSteps: string[];
-  initialExtract: VideoWorkoutExtract;
-  initialPlan: CompiledRoutinePlan;
-}) {
+function sanitizeGymList(list: GymProfile[]): GymProfile[] {
+  const seen = new Set<string>();
+  const out: GymProfile[] = [];
+  for (const g of list) {
+    const norm = g.name.trim().toLowerCase();
+    if (
+      !norm ||
+      g.id === "scanned-marriott-hotel" ||
+      norm.includes("camera scanned") ||
+      norm.includes("marriott")
+    ) {
+      continue;
+    }
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(g);
+  }
+  return out.length > 0 ? out : [DEFAULT_MY_GYM];
+}
+
+function formatWeight(kg: number | null | undefined, unit: "lb" | "kg"): string | null {
+  if (kg == null || !Number.isFinite(kg) || kg <= 0) return null;
+  return unit === "kg" ? `${Math.round(kg * 2) / 2} kg` : `${Math.round(kg * 2.20462262)} lb`;
+}
+
+/** Lyfta-style anatomical muscle highlight avatar SVG */
+function MuscleGroupSvg({ focus }: { focus: GymPlanFocus }) {
+  const hi = "var(--muscle-highlight)";
+  const base = "var(--muscle-base)";
+  const chest = focus === "push" || focus === "upper" || focus === "full_body" ? hi : base;
+  const arms =
+    focus === "push" || focus === "pull" || focus === "upper" || focus === "full_body" ? hi : base;
+  const backShoulders = focus === "pull" || focus === "upper" || focus === "full_body" ? hi : base;
+  const core = focus === "conditioning" || focus === "full_body" ? hi : base;
+  const legs = focus === "lower" || focus === "full_body" ? hi : base;
+
+  return (
+    <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+      <circle cx="18" cy="6.5" r="3.2" fill={base} />
+      {/* Shoulders */}
+      <rect x="8.5" y="10.5" width="4" height="4.5" rx="2" fill={backShoulders} />
+      <rect x="23.5" y="10.5" width="4" height="4.5" rx="2" fill={backShoulders} />
+      {/* Chest / Upper Back */}
+      <rect x="13" y="10.5" width="10" height="5.5" rx="2" fill={focus === "pull" ? hi : chest} />
+      {/* Core / Abs */}
+      <rect x="14" y="16.8" width="8" height="6" rx="1.8" fill={core} />
+      {/* Arms */}
+      <rect x="7.5" y="15.5" width="3.5" height="7.5" rx="1.7" fill={arms} />
+      <rect x="25" y="15.5" width="3.5" height="7.5" rx="1.7" fill={arms} />
+      {/* Quads / Hamstrings */}
+      <rect x="13.2" y="23.6" width="4.2" height="9.5" rx="2" fill={legs} />
+      <rect x="18.6" y="23.6" width="4.2" height="9.5" rx="2" fill={legs} />
+    </svg>
+  );
+}
+
+/** Crisp 46x46 Exercise / Equipment Glyph matching movement name */
+function ExerciseTileIcon({ name, isComplex }: { name: string; isComplex?: boolean }) {
+  const lower = name.toLowerCase();
+  if (isComplex || lower.includes("→") || lower.includes("complex")) {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M17 3h4v4M7 21H3v-4M21 3l-7 7M3 21l7-7" />
+      </svg>
+    );
+  }
+  if (lower.includes("cable") || lower.includes("pulldown") || lower.includes("pushdown") || lower.includes("fly")) {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M6 3v18M18 3v18M6 6h12M9 12h6M12 6v12" />
+      </svg>
+    );
+  }
+  if (lower.includes("squat") || lower.includes("leg") || lower.includes("lunge") || lower.includes("calf")) {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M4 10h16M7 7v6M17 7v6M9 13l-2 7M15 13l2 7" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11" />
+    </svg>
+  );
+}
+
+export function ReelToRackStudio() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [activeTab, setActiveTab] = useState<AppDestination>("import");
-  const [buildMode, setBuildMode] = useState<BuildSourceMode>("video");
+  const [activeTab, setActiveTab] = useState<TabId>("workout");
+  const [sourceMode, setSourceMode] = useState<WorkoutSourceMode>("link");
 
-  const [gyms, setGyms] = useState<GymProfile[]>([...GYM_PRESETS]);
-  const [localCustomGyms, setLocalCustomGyms] = useState<GymProfile[]>([]);
-  const [deletedGymIds, setDeletedGymIds] = useState<string[]>([]);
-  const [activeGym, setActiveGym] = useState<GymProfile>(props.initialGym);
-  const [suggestedGymId, setSuggestedGymId] = useState<string | null>(null);
+  const [sessionState, setSessionState] = useState<SessionState | null>(null);
+  const [sessionLoaded, setSessionLoaded] = useState(false);
 
-  // Gym Add / Rename / Live Camera state
-  const [gymRenameDraft, setGymRenameDraft] = useState<string>(props.initialGym.name);
-  const [isRenamingGym, setIsRenamingGym] = useState<boolean>(false);
-  const [newGymNameInput, setNewGymNameInput] = useState<string>("");
-  const [newGymTemplateId, setNewGymTemplateId] = useState<string>("hotel-50lb-10stack");
-
-  const [cameraOpen, setCameraOpen] = useState<boolean>(false);
-  const [cameraGymName, setCameraGymName] = useState<string>("Office Gym");
-  const [capturedFrames, setCapturedFrames] = useState<string[]>([]);
-  const [isRecordingClip, setIsRecordingClip] = useState<boolean>(false);
-  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
-  const cameraStreamRef = useRef<MediaStream | null>(null);
-
-  // Gym-Based Plan Generator state
-  const [planFocus, setPlanFocus] = useState<GymPlanFocus>("full_body");
-  const [planDuration, setPlanDuration] = useState<30 | 45 | 60>(45);
-
-  const [selectedDemoId, setSelectedDemoId] = useState<string | null>(props.initialScenarioId);
-  const [videoUrlInput, setVideoUrlInput] = useState<string>("");
-  const [urlValidationError, setUrlValidationError] = useState<string | null>(null);
-  const [captionFlowInput, setCaptionFlowInput] = useState<string>("");
-  const [showMoreImportOptions, setShowMoreImportOptions] = useState<boolean>(false);
-
-  const [extract, setExtract] = useState<VideoWorkoutExtract>(props.initialExtract);
-  const [plan, setPlan] = useState<CompiledRoutinePlan>(props.initialPlan);
-  const [agenticSteps, setAgenticSteps] = useState<string[]>(props.initialAgenticSteps);
-  const [slotOverrides, setSlotOverrides] = useState<
-    Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">
-  >({});
-  const [skipSwapSlots, setSkipSwapSlots] = useState<number[]>([]);
-  const [customExerciseTitles, setCustomExerciseTitles] = useState<Record<number, string>>({});
-  const [editingSlotTitleIdx, setEditingSlotTitleIdx] = useState<number | null>(null);
-  const [slotTitleDraft, setSlotTitleDraft] = useState<string>("");
-
-  const [useShortNames, setUseShortNames] = useState<boolean>(true);
-  const [customRoutineTitle, setCustomRoutineTitle] = useState<string>(
-    cleanDisplayArrows(props.initialPlan.hevyPostRoutinePayload.routine.title)
+  const [gyms, setGyms] = useState<GymProfile[]>([DEFAULT_MY_GYM]);
+  const [activeGymId, setActiveGymId] = useState<string>(DEFAULT_MY_GYM.id);
+  const activeGym = useMemo(
+    () => gyms.find((g) => g.id === activeGymId) ?? gyms[0] ?? DEFAULT_MY_GYM,
+    [gyms, activeGymId]
   );
 
-  // Routine Rename state on Routines tab
-  const [renamingRoutineId, setRenamingRoutineId] = useState<string | null>(null);
-  const [routineRenameDraft, setRoutineRenameDraft] = useState<string>("");
+  // Inputs
+  const [urlInput, setUrlInput] = useState("");
+  const [showTextBox, setShowTextBox] = useState(false);
+  const [textInput, setTextInput] = useState("");
+  const [pickedVideoFile, setPickedVideoFile] = useState<File | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [socialClipPrompt, setSocialClipPrompt] = useState<{
-    platform: string;
-    normalizedUrl: string;
-    captionHint: string | null;
-    reason: string;
+  // Generate Mode
+  const [focus, setFocus] = useState<GymPlanFocus>("upper");
+  const [duration, setDuration] = useState<30 | 45 | 60>(45);
+
+  // Active Compiled Workout (Starts EMPTY — zero fake preloaded data!)
+  const [extract, setExtract] = useState<VideoWorkoutExtract | null>(null);
+  const [plan, setPlan] = useState<CompiledRoutinePlan | null>(null);
+  const [workoutTitle, setWorkoutTitle] = useState("");
+  const [slotOverrides, setSlotOverrides] = useState<Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">>({});
+  const [customExTitles, setCustomExTitles] = useState<Record<number, string>>({});
+  const [expandedSlotIdx, setExpandedSlotIdx] = useState<number | null>(null);
+  const [editingSlotIdx, setEditingSlotIdx] = useState<number | null>(null);
+  const [slotNameDraft, setSlotNameDraft] = useState("");
+
+  // Save to Hevy Modal
+  const [showSaveModal, setShowSaveModal] = useState(false);
+  const [syncMode, setSyncMode] = useState<SyncMode>("create");
+  const [targetRoutineId, setTargetRoutineId] = useState<string | null>(null);
+  const [folderMode, setFolderMode] = useState<"none" | "existing" | "new">("none");
+  const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
+  const [newFolderTitle, setNewFolderTitle] = useState("Workouts");
+
+  // Routines Rename
+  const [renamingRoutineId, setRenamingRoutineId] = useState<string | null>(null);
+  const [routineNameDraft, setRoutineNameDraft] = useState("");
+
+  // Gym Add / Rename
+  const [showAddGym, setShowAddGym] = useState(false);
+  const [newGymName, setNewGymName] = useState("");
+  const [isRenamingGym, setIsRenamingGym] = useState(false);
+  const [gymNameDraft, setGymNameDraft] = useState("");
+
+  // Optional BYOK Gemini Key
+  const [byokKey, setByokKey] = useState("");
+  const [showKeyModal, setShowKeyModal] = useState(false);
+
+  // Toast
+  const [toast, setToast] = useState<{
+    kind: "loading" | "success" | "error";
+    text: string;
+    undoSnapshot?: StoredSnapshotItem;
+    openHevy?: boolean;
   } | null>(null);
 
-  const [byokKey, setByokKey] = useState<string>("");
-  const [showByokModal, setShowByokModal] = useState<boolean>(false);
-  const [showSyncModal, setShowSyncModal] = useState<boolean>(false);
-  const [syncModeChoice, setSyncModeChoice] = useState<"create" | "append" | "replace">("create");
-  const [syncTargetRoutineId, setSyncTargetRoutineId] = useState<string>("");
-  const [folderSelection, setFolderSelection] = useState<string>("none");
-  const [newFolderNameInput, setNewFolderNameInput] = useState<string>("ReelToRack");
-
-  const [statusNotice, setStatusNotice] = useState<StatusNotice>(null);
-  const [sessionState, setSessionState] = useState<SessionState | null>(null);
-  const [sessionLoaded, setSessionLoaded] = useState<boolean>(false);
-  const [localSnapshots, setLocalSnapshots] = useState<StoredSnapshotItem[]>([]);
-
-  const workoutClipInputRef = useRef<HTMLInputElement | null>(null);
-  const gymVideoInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Persist local state (snapshots + custom/renamed gyms)
-  const saveLocalAppState = useCallback(
-    (next: {
-      snapshots?: StoredSnapshotItem[];
-      customGyms?: GymProfile[];
-      deletedGymIds?: string[];
-    }) => {
-      try {
-        const raw = window.localStorage.getItem(BRAND.localStorageKey);
-        const current = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-        const merged = {
-          ...current,
-          ...(next.snapshots !== undefined ? { snapshots: next.snapshots } : {}),
-          ...(next.customGyms !== undefined ? { customGyms: next.customGyms } : {}),
-          ...(next.deletedGymIds !== undefined ? { deletedGymIds: next.deletedGymIds } : {})
-        };
-        window.localStorage.setItem(BRAND.localStorageKey, JSON.stringify(merged));
-      } catch {
-        // Ignore quota errors
-      }
-    },
-    []
-  );
-
-  const stopCameraStream = useCallback(() => {
-    if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach((t) => t.stop());
-      cameraStreamRef.current = null;
-    }
-    setIsRecordingClip(false);
-  }, []);
-
-  useEffect(() => {
-    return () => stopCameraStream();
-  }, [stopCameraStream]);
-
-  // Apply light/dark theme attribute cleanly
-  useEffect(() => {
-    const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (savedTheme === "dark" || savedTheme === "light") {
-      setTheme(savedTheme);
-      document.documentElement.setAttribute("data-theme", savedTheme);
-    } else {
-      document.documentElement.setAttribute("data-theme", "light");
-    }
-  }, []);
-
-  const toggleTheme = () => {
-    const next = theme === "light" ? "dark" : "light";
-    setTheme(next);
-    document.documentElement.setAttribute("data-theme", next);
+  const persistGymsLocally = useCallback((nextGyms: GymProfile[], nextActiveId: string) => {
     try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      const payload: LocalPersistedState = { gyms: nextGyms, activeGymId: nextActiveId };
+      window.localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(payload));
     } catch {
-      // Ignore
+      // Ignore storage quota errors
     }
-  };
-
-  const refreshSession = useCallback(
-    async (
-      localGymsOverride?: GymProfile[],
-      deletedOverride?: string[]
-    ): Promise<SessionState | null> => {
-      try {
-        const res = await fetch("/api/session");
-        if (!res.ok) {
-          setSessionLoaded(true);
-          return null;
-        }
-        const data = (await res.json()) as SessionState;
-        setSessionState(data);
-        setSessionLoaded(true);
-
-        const mergedGyms = mergeGymsList(
-          GYM_PRESETS,
-          data.gyms ?? [],
-          localGymsOverride ?? localCustomGyms,
-          new Set(deletedOverride ?? deletedGymIds)
-        );
-        if (mergedGyms.length > 0) {
-          setGyms(mergedGyms);
-        }
-
-        const routines = data.existingHevyRoutines ?? [];
-        if (routines.length >= HEVY_FREE_TIER_ROUTINE_LIMIT) {
-          const preferredAppend =
-            routines.find((r) => !isProtectedMegaRoutine(r) && r.exerciseCount <= 4) ??
-            routines.find((r) => !isProtectedMegaRoutine(r)) ??
-            routines[0];
-          if (preferredAppend) {
-            setSyncTargetRoutineId((prev) => prev || preferredAppend.id);
-          }
-        }
-        return data;
-      } catch {
-        setSessionLoaded(true);
-        return null;
-      }
-    },
-    [deletedGymIds, localCustomGyms]
-  );
-
-  useEffect(() => {
-    const savedKey = window.sessionStorage.getItem(BYOK_STORAGE_KEY) ?? "";
-    if (savedKey) setByokKey(savedKey);
-
-    let loadedLocalGyms: GymProfile[] = [];
-    let loadedDeletedIds: string[] = [];
-    try {
-      const savedLocal = window.localStorage.getItem(BRAND.localStorageKey);
-      if (savedLocal) {
-        const parsed = JSON.parse(savedLocal) as {
-          snapshots?: StoredSnapshotItem[];
-          customGyms?: GymProfile[];
-          deletedGymIds?: string[];
-        };
-        if (Array.isArray(parsed.snapshots)) setLocalSnapshots(parsed.snapshots);
-        if (Array.isArray(parsed.customGyms)) {
-          loadedLocalGyms = parsed.customGyms;
-          setLocalCustomGyms(parsed.customGyms);
-        }
-        if (Array.isArray(parsed.deletedGymIds)) {
-          loadedDeletedIds = parsed.deletedGymIds;
-          setDeletedGymIds(parsed.deletedGymIds);
-        }
-      }
-    } catch {
-      // Ignore malformed localStorage
-    }
-
-    const params = new URLSearchParams(window.location.search);
-    const sharedUrl = params.get("sharedUrl");
-    if (sharedUrl) {
-      setVideoUrlInput(sharedUrl);
-    }
-    const hevyStatus = params.get("hevy");
-
-    void (async () => {
-      const liveSession = await refreshSession(loadedLocalGyms, loadedDeletedIds);
-      if (hevyStatus) {
-        const cleanUrl = new URL(window.location.href);
-        cleanUrl.searchParams.delete("hevy");
-        window.history.replaceState({}, "", cleanUrl.pathname + cleanUrl.search);
-
-        if (hevyStatus === "connected") {
-          if (liveSession?.connected) {
-            setStatusNotice({
-              kind: "success",
-              message: `Connected to Hevy as @${liveSession.username ?? "lifter"}.`
-            });
-          } else {
-            setStatusNotice({
-              kind: "error",
-              message: "Hevy session is not active in this browser — tap Connect Hevy in the top bar."
-            });
-          }
-        } else if (hevyStatus === "missing_oauth_config") {
-          setStatusNotice({
-            kind: "error",
-            message: "Hevy OAuth client credentials are not configured on this server."
-          });
-        } else if (hevyStatus === "token_exchange_failed" || hevyStatus === "oauth_state_error") {
-          setStatusNotice({
-            kind: "error",
-            message: "Hevy sign-in expired before completing. Tap Connect Hevy to try again."
-          });
-        }
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setShowByokModal(false);
-        setShowSyncModal(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   const buildHeaders = useCallback(
@@ -464,528 +276,191 @@ export function ReelToRackStudio(props: {
       const h: Record<string, string> = {};
       if (json) h["Content-Type"] = "application/json";
       if (byokKey.trim()) h["x-gemini-key"] = byokKey.trim();
-      const params = new URLSearchParams(window.location.search);
-      const access = params.get("access");
-      if (access) h["x-access-code"] = access;
       return h;
     },
     [byokKey]
   );
 
-  const recompileDeterministic = useCallback(
+  const refreshSession = useCallback(async (): Promise<SessionState | null> => {
+    try {
+      const res = await fetch("/api/session");
+      if (!res.ok) {
+        setSessionLoaded(true);
+        return null;
+      }
+      const data = (await res.json()) as SessionState;
+      setSessionState(data);
+      setSessionLoaded(true);
+      return data;
+    } catch {
+      setSessionLoaded(true);
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+    const initialTheme: "light" | "dark" =
+      savedTheme === "dark" || savedTheme === "light"
+        ? savedTheme
+        : window.matchMedia?.("(prefers-color-scheme: dark)").matches
+          ? "dark"
+          : "light";
+    setTheme(initialTheme);
+    document.documentElement.setAttribute("data-theme", initialTheme);
+
+    const savedKey = window.sessionStorage.getItem(BYOK_STORAGE_KEY);
+    if (savedKey) setByokKey(savedKey);
+
+    let localGyms: GymProfile[] | null = null;
+    let localActiveId: string | null = null;
+    try {
+      const raw = window.localStorage.getItem(LOCAL_STATE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as LocalPersistedState & { customGyms?: GymProfile[] };
+        const candidate = parsed.gyms ?? parsed.customGyms;
+        if (Array.isArray(candidate) && candidate.length > 0) {
+          localGyms = sanitizeGymList(candidate);
+        }
+        if (parsed.activeGymId) localActiveId = parsed.activeGymId;
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const hevyParam = params.get("hevy");
+    const sharedUrl = params.get("sharedUrl");
+    if (sharedUrl) setUrlInput(sharedUrl);
+
+    void (async () => {
+      const sess = await refreshSession();
+      const merged = sanitizeGymList([
+        ...(localGyms ?? []),
+        ...(sess?.gyms ?? [])
+      ]);
+      setGyms(merged);
+      const chosen =
+        merged.find((g) => g.id === localActiveId) ?? merged[0] ?? DEFAULT_MY_GYM;
+      setActiveGymId(chosen.id);
+      persistGymsLocally(merged, chosen.id);
+
+      if (hevyParam === "connected") {
+        if (sess?.connected) {
+          setToast({
+            kind: "success",
+            text: `Connected as @${sess.username ?? "hevy"}`
+          });
+        }
+        const url = new URL(window.location.href);
+        url.searchParams.delete("hevy");
+        window.history.replaceState({}, "", url.pathname + url.search);
+      } else if (hevyParam) {
+        setToast({ kind: "error", text: `Hevy connection error (${hevyParam})` });
+      }
+    })();
+  }, [persistGymsLocally, refreshSession]);
+
+  const toggleTheme = () => {
+    const next = theme === "light" ? "dark" : "light";
+    setTheme(next);
+    document.documentElement.setAttribute("data-theme", next);
+    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+  };
+
+  const recompileForGym = useCallback(
     async (
-      nextExtract: VideoWorkoutExtract,
-      nextGym: GymProfile,
-      nextOverrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">,
-      nextSkips: number[],
-      nextShortNames: boolean = useShortNames,
-      nextCustomExTitles: Record<number, string> = customExerciseTitles
+      targetExtract: VideoWorkoutExtract | null,
+      targetGym: GymProfile,
+      overrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">,
+      titles: Record<number, string>
     ) => {
-      const res = await fetch("/api/routines/compile", {
-        method: "POST",
-        headers: buildHeaders(true),
-        body: JSON.stringify({
-          extract: nextExtract,
-          gymProfile: nextGym,
-          slotResolutionOverrides: nextOverrides,
-          skipGymAdaptationSlots: nextSkips,
-          useShortNames: nextShortNames,
-          customExerciseTitles: nextCustomExTitles
-        })
-      });
-      const data = (await res.json()) as { plan?: CompiledRoutinePlan; error?: string };
-      if (res.ok && data.plan) {
-        setPlan(data.plan);
-        setCustomRoutineTitle(
-          cleanDisplayArrows(data.plan.hevyPostRoutinePayload.routine.title)
-        );
-      } else if (data.error) {
-        setStatusNotice({ kind: "error", message: data.error });
+      if (!targetExtract) return;
+      try {
+        const res = await fetch("/api/routines/compile", {
+          method: "POST",
+          headers: buildHeaders(true),
+          body: JSON.stringify({
+            extract: targetExtract,
+            gymProfile: targetGym,
+            slotResolutionOverrides: overrides,
+            useShortNames: true,
+            customExerciseTitles: titles
+          })
+        });
+        const data = (await res.json()) as { plan?: CompiledRoutinePlan };
+        if (res.ok && data.plan) {
+          setPlan(data.plan);
+          setWorkoutTitle(cleanArrows(data.plan.hevyPostRoutinePayload.routine.title));
+        }
+      } catch {
+        // Keep current plan
       }
     },
-    [buildHeaders, customExerciseTitles, useShortNames]
+    [buildHeaders]
   );
 
-  const persistGymChange = async (updatedGym: GymProfile) => {
-    const nextLocal = [
-      updatedGym,
-      ...localCustomGyms.filter((g) => g.id !== updatedGym.id)
-    ];
-    setLocalCustomGyms(nextLocal);
-    const nextAll = [updatedGym, ...gyms.filter((g) => g.id !== updatedGym.id)];
-    setGyms(nextAll);
-    setActiveGym(updatedGym);
-    setGymRenameDraft(updatedGym.name);
-    saveLocalAppState({ customGyms: nextLocal });
-
-    await fetch("/api/gyms/scan", {
-      method: "POST",
-      headers: buildHeaders(true),
-      body: JSON.stringify({ saveCustomGym: updatedGym })
-    }).catch(() => undefined);
+  const applyWorkout = (nextExtract: VideoWorkoutExtract, nextPlan: CompiledRoutinePlan) => {
+    setExtract(nextExtract);
+    setPlan(nextPlan);
+    setSlotOverrides({});
+    setCustomExTitles({});
+    setExpandedSlotIdx(null);
+    setEditingSlotIdx(null);
+    setWorkoutTitle(cleanArrows(nextPlan.hevyPostRoutinePayload.routine.title));
   };
 
-  const handleSelectGym = async (gymId: string) => {
-    const found = gyms.find((g) => g.id === gymId) ?? GYM_PRESETS[0]!;
-    setActiveGym(found);
-    setGymRenameDraft(found.name);
-    setIsRenamingGym(false);
-    setSuggestedGymId(null);
-    await recompileDeterministic(extract, found, slotOverrides, skipSwapSlots);
-  };
-
-  const handleCreateNamedGym = async (labelOverride?: string, templateOverride?: string) => {
-    const cleanName = (labelOverride ?? newGymNameInput).trim();
-    if (!cleanName) {
-      setStatusNotice({ kind: "error", message: "Enter a gym name (e.g. Office Gym)." });
-      return;
-    }
-    const baseId = templateOverride ?? newGymTemplateId;
-    const basePreset =
-      GYM_PRESETS.find((g) => g.id === baseId) ??
-      gyms.find((g) => g.id === baseId) ??
-      GYM_PRESETS[0]!;
-
-    const created: GymProfile = {
-      ...basePreset,
-      id: `gym-${Date.now().toString(36)}`,
-      name: cleanName.slice(0, 64),
-      source: "custom",
-      scanNotes: [`Created from "${basePreset.name}" template — customize stations below.`]
-    };
-
-    setNewGymNameInput("");
-    await persistGymChange(created);
-    await recompileDeterministic(extract, created, slotOverrides, skipSwapSlots);
-    setStatusNotice({
-      kind: "success",
-      message: `Added "${created.name}".`,
-      ctaLabel: `Prepare Routine for ${created.name} →`,
-      onCta: () => {
-        setActiveTab("import");
-        setBuildMode("gym_plan");
-        void handleGenerateGymPlan(created, planFocus, planDuration);
-      }
-    });
-  };
-
-  const handleRenameActiveGym = async (e: React.FormEvent) => {
+  const handleImportUrl = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = gymRenameDraft.trim();
-    if (!cleanName) return;
-    const renamed: GymProfile = {
-      ...activeGym,
-      name: cleanName.slice(0, 64),
-      source: activeGym.source === "preset" ? "custom" : activeGym.source
-    };
-    setIsRenamingGym(false);
-    await persistGymChange(renamed);
-    await recompileDeterministic(extract, renamed, slotOverrides, skipSwapSlots);
-    setStatusNotice({ kind: "success", message: `Renamed gym to "${renamed.name}".` });
-  };
-
-  const handleDeleteActiveGym = async () => {
-    if (gyms.length <= 1) return;
-    const removedName = activeGym.name;
-    const removedId = activeGym.id;
-    const nextDeleted = Array.from(new Set([...deletedGymIds, removedId]));
-    const nextLocal = localCustomGyms.filter((g) => g.id !== removedId);
-    const remaining = gyms.filter((g) => g.id !== removedId);
-    const fallback = remaining[0] ?? GYM_PRESETS[0]!;
-
-    setDeletedGymIds(nextDeleted);
-    setLocalCustomGyms(nextLocal);
-    setGyms(remaining.length > 0 ? remaining : [...GYM_PRESETS]);
-    setActiveGym(fallback);
-    setGymRenameDraft(fallback.name);
-    saveLocalAppState({ customGyms: nextLocal, deletedGymIds: nextDeleted });
-    await recompileDeterministic(extract, fallback, slotOverrides, skipSwapSlots);
-    setStatusNotice({ kind: "success", message: `Removed "${removedName}".` });
-  };
-
-  // Live Camera Gym Scanner (getUserMedia + Frame Snapshots + 6s Video Pan)
-  const handleStartLiveCamera = async () => {
-    setCapturedFrames([]);
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        gymVideoInputRef.current?.click();
-        return;
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } },
-        audio: false
-      });
-      cameraStreamRef.current = stream;
-      setCameraOpen(true);
-      setTimeout(() => {
-        if (cameraVideoRef.current) {
-          cameraVideoRef.current.srcObject = stream;
-          void cameraVideoRef.current.play().catch(() => undefined);
-        }
-      }, 60);
-    } catch {
-      setStatusNotice({
-        kind: "error",
-        message:
-          "Camera permission was not granted in this browser — use Upload Video / Mobile Camera instead."
-      });
-    }
-  };
-
-  const handleSnapCameraFrame = () => {
-    const vid = cameraVideoRef.current;
-    if (!vid || vid.videoWidth === 0) return;
-    const canvas = document.createElement("canvas");
-    const scale = Math.min(1, 960 / vid.videoWidth);
-    canvas.width = Math.round(vid.videoWidth * scale);
-    canvas.height = Math.round(vid.videoHeight * scale);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-    setCapturedFrames((prev) => [...prev.slice(-3), dataUrl]);
-  };
-
-  const handleRecord6sCameraPan = () => {
-    const stream = cameraStreamRef.current;
-    if (!stream || typeof MediaRecorder === "undefined") {
-      handleSnapCameraFrame();
+    if (!isValidVideoUrl(urlInput)) {
+      setToast({ kind: "error", text: "Enter a YouTube, Shorts, Instagram Reel, or TikTok link." });
       return;
     }
-    setIsRecordingClip(true);
-    const chunks: BlobPart[] = [];
-    const recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = (ev) => {
-      if (ev.data.size > 0) chunks.push(ev.data);
-    };
-    recorder.onstop = () => {
-      setIsRecordingClip(false);
-      stopCameraStream();
-      setCameraOpen(false);
-      const blob = new Blob(chunks, { type: recorder.mimeType || "video/webm" });
-      const file = new File([blob], `${cameraGymName.trim() || "Scanned Gym"}.webm`, {
-        type: blob.type || "video/webm"
-      });
-      void handleUploadGymVideo(file, cameraGymName.trim() || "Scanned Gym");
-    };
-    recorder.start();
-    setTimeout(() => {
-      if (recorder.state === "recording") recorder.stop();
-    }, 6000);
-  };
-
-  const handleAnalyzeCapturedFrames = async () => {
-    if (capturedFrames.length === 0) {
-      handleSnapCameraFrame();
-    }
-    const framesToSend = capturedFrames.length > 0 ? capturedFrames : [];
-    const targetName = cameraGymName.trim() || "Scanned Gym";
-    stopCameraStream();
-    setCameraOpen(false);
-    setStatusNotice({
-      kind: "loading",
-      message: `Analyzing ${targetName} equipment from camera scan...`
-    });
-
-    try {
-      const res = await fetch("/api/gyms/scan", {
-        method: "POST",
-        headers: buildHeaders(true),
-        body: JSON.stringify({
-          liveFrames: framesToSend.length > 0 ? framesToSend : ["placeholder"],
-          gymName: targetName,
-          unitSystem: activeGym.unitSystem
-        })
-      });
-      const data = (await res.json()) as { gym?: GymProfile; error?: string };
-      if (!res.ok || !data.gym) {
-        setStatusNotice({ kind: "error", message: data.error ?? "Camera scan failed." });
-        return;
-      }
-      const scanned = data.gym;
-      await persistGymChange(scanned);
-      await recompileDeterministic(extract, scanned, slotOverrides, skipSwapSlots);
-      setStatusNotice({
-        kind: "success",
-        message: `Saved "${scanned.name}" from camera scan.`,
-        ctaLabel: `Prepare Routine for ${scanned.name} →`,
-        onCta: () => {
-          setActiveTab("import");
-          setBuildMode("gym_plan");
-          void handleGenerateGymPlan(scanned, planFocus, planDuration);
-        }
-      });
-    } catch {
-      setStatusNotice({ kind: "error", message: "Camera scan request failed." });
-    }
-  };
-
-  const handleGenerateGymPlan = async (
-    gymOverride?: GymProfile,
-    focusOverride?: GymPlanFocus,
-    durationOverride?: 30 | 45 | 60
-  ) => {
-    const targetGym = gymOverride ?? activeGym;
-    const targetFocus = focusOverride ?? planFocus;
-    const targetDuration = durationOverride ?? planDuration;
-
-    setSelectedDemoId(null);
-    setSuggestedGymId(null);
-    setSlotOverrides({});
-    setSkipSwapSlots([]);
-    setCustomExerciseTitles({});
-    setStatusNotice({
-      kind: "loading",
-      message: `Preparing ${targetDuration}-min routine for ${targetGym.name}...`
-    });
-
-    try {
-      const res = await fetch("/api/routines/plan", {
-        method: "POST",
-        headers: buildHeaders(true),
-        body: JSON.stringify({
-          gymProfile: targetGym,
-          focus: targetFocus,
-          durationMinutes: targetDuration,
-          useShortNames
-        })
-      });
-      const data = (await res.json()) as {
-        extract?: VideoWorkoutExtract;
-        plan?: CompiledRoutinePlan;
-        agenticSteps?: string[];
-        error?: string;
-      };
-      if (!res.ok || !data.extract || !data.plan) {
-        setStatusNotice({ kind: "error", message: data.error ?? "Could not prepare plan." });
-        return;
-      }
-      setExtract(data.extract);
-      setPlan(data.plan);
-      setCustomRoutineTitle(
-        cleanDisplayArrows(data.plan.hevyPostRoutinePayload.routine.title)
-      );
-      setAgenticSteps(data.agenticSteps ?? []);
-      setStatusNotice({
-        kind: "success",
-        message: `Prepared "${data.plan.hevyPostRoutinePayload.routine.title}" using ${targetGym.name} equipment.`
-      });
-    } catch {
-      setStatusNotice({ kind: "error", message: "Network error while generating routine." });
-    }
-  };
-
-  const handleLoadDemoScenario = async (scenario: DemoScenarioMeta) => {
-    setVideoUrlInput("");
-    setCaptionFlowInput("");
-    setUrlValidationError(null);
-    setSocialClipPrompt(null);
-    setSelectedDemoId(scenario.id);
-    setSlotOverrides({});
-    setSkipSwapSlots([]);
-    setCustomExerciseTitles({});
-    setSuggestedGymId(
-      scenario.recommendedGymPresetId !== activeGym.id
-        ? scenario.recommendedGymPresetId
-        : null
-    );
-    setStatusNotice({ kind: "loading", message: `Loading "${scenario.title}"...` });
-
+    setToast({ kind: "loading", text: "Importing workout..." });
     try {
       const res = await fetch("/api/video/extract", {
         method: "POST",
         headers: buildHeaders(true),
         body: JSON.stringify({
-          demoScenarioId: scenario.id,
+          url: urlInput.trim(),
           gymProfile: activeGym,
-          useShortNames
-        })
-      });
-      const data = (await res.json()) as {
-        extract?: VideoWorkoutExtract;
-        plan?: CompiledRoutinePlan;
-        agenticSteps?: string[];
-        error?: string;
-      };
-      if (res.ok && data.extract && data.plan) {
-        setExtract(data.extract);
-        setPlan(data.plan);
-        setCustomRoutineTitle(
-          cleanDisplayArrows(data.plan.hevyPostRoutinePayload.routine.title)
-        );
-        setAgenticSteps(data.agenticSteps ?? []);
-        setStatusNotice(null);
-      } else {
-        setStatusNotice({
-          kind: "error",
-          message: data.error ?? "Failed to load sample workout."
-        });
-      }
-    } catch {
-      setStatusNotice({ kind: "error", message: "Network error while loading sample." });
-    }
-  };
-
-  const handleExtractFromUrl = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const check = validateSupportedVideoUrlClient(videoUrlInput);
-    if (!check.valid) {
-      setUrlValidationError(check.error ?? "Invalid video URL.");
-      return;
-    }
-
-    setUrlValidationError(null);
-    setSocialClipPrompt(null);
-    setSelectedDemoId(null);
-    setSuggestedGymId(null);
-    setSlotOverrides({});
-    setSkipSwapSlots([]);
-    setCustomExerciseTitles({});
-    setStatusNotice({
-      kind: "loading",
-      message: "Analyzing workout video & matching Hevy exercise library..."
-    });
-
-    try {
-      const res = await fetch("/api/video/extract", {
-        method: "POST",
-        headers: buildHeaders(true),
-        body: JSON.stringify({
-          url: videoUrlInput.trim(),
-          gymProfile: activeGym,
-          useShortNames
+          useShortNames: true
         })
       });
       const data = (await res.json()) as {
         status?: string;
         extract?: VideoWorkoutExtract;
         plan?: CompiledRoutinePlan;
-        agenticSteps?: string[];
-        platform?: string;
-        normalizedUrl?: string;
-        captionHint?: string | null;
         reason?: string;
         error?: string;
       };
-
       if (data.status === "NEEDS_CLIP_UPLOAD") {
-        setShowMoreImportOptions(true);
-        setSocialClipPrompt({
-          platform: data.platform ?? "instagram_reel",
-          normalizedUrl: data.normalizedUrl ?? videoUrlInput.trim(),
-          captionHint: data.captionHint ?? null,
-          reason:
-            data.reason ??
-            "Social link requires login from cloud servers — upload the saved clip or paste the Reel exercises below."
-        });
-        setStatusNotice(null);
-        return;
-      }
-
-      if (!res.ok || !data.extract || !data.plan) {
-        setStatusNotice({
+        setShowTextBox(true);
+        setToast({
           kind: "error",
-          message: data.error ?? "Could not extract workout from URL."
+          text: data.reason ?? "Social post requires login — select the saved .mp4 or paste text."
         });
         return;
       }
-
-      setExtract(data.extract);
-      setPlan(data.plan);
-      setCustomRoutineTitle(
-        cleanDisplayArrows(data.plan.hevyPostRoutinePayload.routine.title)
-      );
-      setAgenticSteps(data.agenticSteps ?? []);
-      setStatusNotice({
-        kind: "success",
-        message: `Compiled ${data.plan.slots.length} movement${data.plan.slots.length === 1 ? "" : "s"} for ${activeGym.name}.`
-      });
-      void refreshSession();
+      if (!res.ok || !data.extract || !data.plan) {
+        setToast({ kind: "error", text: data.error ?? "Could not import video." });
+        return;
+      }
+      applyWorkout(data.extract, data.plan);
+      setToast(null);
     } catch {
-      setStatusNotice({ kind: "error", message: "Network error while analyzing video URL." });
+      setToast({ kind: "error", text: "Network error importing link." });
     }
   };
 
-  const handleExtractFromCaptionFlow = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!captionFlowInput.trim()) return;
-    setUrlValidationError(null);
-    setSelectedDemoId(null);
-    setSuggestedGymId(null);
-    setSlotOverrides({});
-    setSkipSwapSlots([]);
-    setCustomExerciseTitles({});
-    setStatusNotice({
-      kind: "loading",
-      message: "Compiling exercise flow & matching Hevy templates..."
-    });
-
-    try {
-      const res = await fetch("/api/video/extract", {
-        method: "POST",
-        headers: buildHeaders(true),
-        body: JSON.stringify({
-          textPrompt: captionFlowInput.trim(),
-          sourceUrl: socialClipPrompt?.normalizedUrl ?? null,
-          sourcePlatform:
-            (socialClipPrompt?.platform as "instagram_reel" | "tiktok") ?? "instagram_reel",
-          gymProfile: activeGym,
-          useShortNames
-        })
-      });
-      const data = (await res.json()) as {
-        extract?: VideoWorkoutExtract;
-        plan?: CompiledRoutinePlan;
-        agenticSteps?: string[];
-        error?: string;
-      };
-      if (!res.ok || !data.extract || !data.plan) {
-        setStatusNotice({
-          kind: "error",
-          message: data.error ?? "Failed to compile exercises."
-        });
-        return;
-      }
-      setSocialClipPrompt(null);
-      setExtract(data.extract);
-      setPlan(data.plan);
-      setCustomRoutineTitle(
-        cleanDisplayArrows(data.plan.hevyPostRoutinePayload.routine.title)
-      );
-      setAgenticSteps(data.agenticSteps ?? []);
-      setStatusNotice({
-        kind: "success",
-        message: `Compiled ${data.plan.slots.length} movement${data.plan.slots.length === 1 ? "" : "s"} into routine preview.`
-      });
-      void refreshSession();
-    } catch {
-      setStatusNotice({ kind: "error", message: "Network error while compiling flow." });
-    }
-  };
-
-  const handleUploadWorkoutClip = async (file: File) => {
-    setUrlValidationError(null);
-    setSelectedDemoId(null);
-    setSuggestedGymId(null);
-    setSlotOverrides({});
-    setSkipSwapSlots([]);
-    setCustomExerciseTitles({});
-    setStatusNotice({
-      kind: "loading",
-      message: `Analyzing "${file.name}" video frames...`
-    });
-
+  const handleExtractVideoFile = async () => {
+    if (!pickedVideoFile) return;
+    setToast({ kind: "loading", text: `Analyzing ${pickedVideoFile.name}...` });
     try {
       const form = new FormData();
-      form.append("file", file);
+      form.append("file", pickedVideoFile);
       form.append("gymProfile", JSON.stringify(activeGym));
-      if (socialClipPrompt?.captionHint) {
-        form.append("captionHint", socialClipPrompt.captionHint);
-      }
-      if (socialClipPrompt?.normalizedUrl) {
-        form.append("sourceUrl", socialClipPrompt.normalizedUrl);
-        form.append("sourcePlatform", socialClipPrompt.platform);
-      }
+      if (textInput.trim()) form.append("captionHint", textInput.trim());
 
       const res = await fetch("/api/video/extract", {
         method: "POST",
@@ -995,213 +470,89 @@ export function ReelToRackStudio(props: {
       const data = (await res.json()) as {
         extract?: VideoWorkoutExtract;
         plan?: CompiledRoutinePlan;
-        agenticSteps?: string[];
         error?: string;
       };
       if (!res.ok || !data.extract || !data.plan) {
-        setStatusNotice({
-          kind: "error",
-          message: data.error ?? "Failed to analyze uploaded workout clip."
-        });
+        setToast({ kind: "error", text: data.error ?? "Could not extract video." });
         return;
       }
-      setSocialClipPrompt(null);
-      setExtract(data.extract);
-      setPlan(data.plan);
-      setCustomRoutineTitle(
-        cleanDisplayArrows(data.plan.hevyPostRoutinePayload.routine.title)
-      );
-      setAgenticSteps(data.agenticSteps ?? []);
-      setStatusNotice({
-        kind: "success",
-        message: `Extracted ${data.plan.slots.length} exercises from "${file.name}".`
-      });
-      void refreshSession();
+      applyWorkout(data.extract, data.plan);
+      setPickedVideoFile(null);
+      setToast(null);
     } catch {
-      setStatusNotice({ kind: "error", message: "Upload failed." });
+      setToast({ kind: "error", text: "Video upload failed." });
     }
   };
 
-  const handleSaveSlotCustomTitle = async (slotIndex: number) => {
-    const trimmed = slotTitleDraft.trim();
-    setEditingSlotTitleIdx(null);
-    if (!trimmed) return;
-    const nextTitles = { ...customExerciseTitles, [slotIndex]: trimmed };
-    setCustomExerciseTitles(nextTitles);
-    await recompileDeterministic(
-      extract,
-      activeGym,
-      slotOverrides,
-      skipSwapSlots,
-      useShortNames,
-      nextTitles
-    );
-  };
-
-  const handleToggleSlotCustomResolution = async (
-    slotIndex: number,
-    currentResolution: "NATIVE_MATCH" | "CUSTOM_MINT" | "NATIVE_FALLBACK"
-  ) => {
-    const nextMode: "CUSTOM_MINT" | "NATIVE_FALLBACK" =
-      currentResolution === "CUSTOM_MINT" ? "NATIVE_FALLBACK" : "CUSTOM_MINT";
-    const nextOverrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK"> = {
-      ...slotOverrides,
-      [slotIndex]: nextMode
-    };
-    setSlotOverrides(nextOverrides);
-    await recompileDeterministic(extract, activeGym, nextOverrides, skipSwapSlots);
-  };
-
-  const handleToggleSkipGymSwap = async (slotIndex: number) => {
-    const exists = skipSwapSlots.includes(slotIndex);
-    const nextSkips = exists
-      ? skipSwapSlots.filter((idx) => idx !== slotIndex)
-      : [...skipSwapSlots, slotIndex];
-    setSkipSwapSlots(nextSkips);
-    await recompileDeterministic(extract, activeGym, slotOverrides, nextSkips);
-  };
-
-  const handleMergeDuplicateSlots = async (primaryIdx: number, duplicateIdx: number) => {
-    const sorted = [...extract.movements].sort((a, b) => a.orderIndex - b.orderIndex);
-    const primary = sorted[primaryIdx];
-    const dup = sorted[duplicateIdx];
-    if (!primary || !dup) return;
-
-    const mergedMovements = sorted
-      .filter((_, idx) => idx !== duplicateIdx)
-      .map((m, newIdx) => {
-        if (m === primary) {
-          return {
-            ...m,
-            orderIndex: newIdx,
-            workingSets: Math.min(8, m.workingSets + dup.workingSets),
-            coachingCue: [m.coachingCue, dup.coachingCue].filter(Boolean).join(" · ").slice(0, 240)
-          };
-        }
-        return { ...m, orderIndex: newIdx };
-      });
-
-    const nextExtract: VideoWorkoutExtract = { ...extract, movements: mergedMovements };
-    setExtract(nextExtract);
-    setSlotOverrides({});
-    setSkipSwapSlots([]);
-    await recompileDeterministic(nextExtract, activeGym, {}, []);
-    setStatusNotice({ kind: "success", message: `Merged sets into Exercise #${primaryIdx + 1}.` });
-  };
-
-  const persistLocalSnapshot = useCallback(
-    (snap: StoredSnapshotItem) => {
-      setLocalSnapshots((prev) => {
-        const next = [snap, ...prev.filter((s) => s.snapshotId !== snap.snapshotId)].slice(0, 25);
-        saveLocalAppState({ snapshots: next });
-        return next;
-      });
-    },
-    [saveLocalAppState]
-  );
-
-  // Rename an existing live Hevy routine in-place on the Routines tab
-  const handleRenameHevyRoutine = async (routineId: string) => {
-    const trimmed = routineRenameDraft.trim();
-    if (!trimmed) return;
-    setRenamingRoutineId(null);
-    setStatusNotice({ kind: "loading", message: `Renaming routine to "${trimmed}" in Hevy...` });
-
+  const handleImportText = async () => {
+    if (!textInput.trim()) return;
+    setToast({ kind: "loading", text: "Building workout..." });
     try {
-      const res = await fetch("/api/hevy/routines/rename", {
+      const res = await fetch("/api/video/extract", {
         method: "POST",
         headers: buildHeaders(true),
-        body: JSON.stringify({ routineId, newTitle: trimmed })
+        body: JSON.stringify({
+          textPrompt: textInput.trim(),
+          gymProfile: activeGym,
+          useShortNames: true
+        })
       });
       const data = (await res.json()) as {
-        ok?: boolean;
-        message?: string;
-        backupSnapshot?: StoredSnapshotItem;
+        extract?: VideoWorkoutExtract;
+        plan?: CompiledRoutinePlan;
         error?: string;
       };
-      if (!res.ok || !data.ok) {
-        setStatusNotice({ kind: "error", message: data.error ?? "Rename failed." });
+      if (!res.ok || !data.extract || !data.plan) {
+        setToast({ kind: "error", text: data.error ?? "Could not parse exercises." });
         return;
       }
-      if (data.backupSnapshot) persistLocalSnapshot(data.backupSnapshot);
-      await refreshSession();
-      setStatusNotice({
-        kind: "success",
-        message: data.message ?? `Renamed routine to "${trimmed}".`,
-        undoSnapshot: data.backupSnapshot
-      });
+      applyWorkout(data.extract, data.plan);
+      setShowTextBox(false);
+      setToast(null);
     } catch {
-      setStatusNotice({ kind: "error", message: "Network error while renaming routine." });
+      setToast({ kind: "error", text: "Network error." });
     }
   };
 
-  const openSyncReviewModal = (
-    presetMode?: "create" | "append" | "replace",
-    presetTargetId?: string
-  ) => {
-    const routines = sessionState?.existingHevyRoutines ?? [];
-    if (presetMode) {
-      setSyncModeChoice(presetMode);
-      if (presetTargetId) setSyncTargetRoutineId(presetTargetId);
-    } else if (sessionState?.connected && routines.length >= HEVY_FREE_TIER_ROUTINE_LIMIT) {
-      setSyncModeChoice("append");
-      const safeDefault =
-        routines.find((r) => !isProtectedMegaRoutine(r) && r.exerciseCount <= 4) ??
-        routines.find((r) => !isProtectedMegaRoutine(r)) ??
-        routines[0];
-      if (safeDefault && !syncTargetRoutineId) {
-        setSyncTargetRoutineId(safeDefault.id);
-      }
-    } else {
-      setSyncModeChoice("create");
-    }
-    setShowSyncModal(true);
-  };
-
-  const executeSyncToHevy = async (override?: {
-    mode: "create" | "append" | "replace";
-    targetRoutineId?: string | null;
-  }) => {
-    const mode = override?.mode ?? syncModeChoice;
-    const targetId =
-      mode === "create"
-        ? null
-        : (override?.targetRoutineId ?? syncTargetRoutineId) || null;
-
-    if (mode !== "create" && !targetId) {
-      setStatusNotice({ kind: "error", message: "Select an existing Hevy routine first." });
-      return;
-    }
-
-    const routines = sessionState?.existingHevyRoutines ?? [];
-    const targetMeta = routines.find((r) => r.id === targetId);
-    if (mode === "replace" && targetMeta && isProtectedMegaRoutine(targetMeta)) {
-      setStatusNotice({
-        kind: "error",
-        message: `"${targetMeta.title}" is protected (${targetMeta.exerciseCount} exercises) and cannot be overwritten.`
-      });
-      return;
-    }
-
-    const folderChoice =
-      folderSelection === "none"
-        ? { mode: "none" as const }
-        : folderSelection === "new"
-          ? { mode: "new" as const, newFolderTitle: newFolderNameInput.trim() || "ReelToRack" }
-          : { mode: "existing" as const, folderId: Number(folderSelection) };
-
-    setShowSyncModal(false);
-    setStatusNotice({
-      kind: "loading",
-      message:
-        mode === "append"
-          ? `Saving undo backup & appending exercises to "${targetMeta?.title ?? "routine"}"...`
-          : mode === "replace"
-            ? `Saving undo backup & updating "${targetMeta?.title ?? "routine"}"...`
-            : "Saving routine to Hevy..."
-    });
-
+  const handleGenerateWorkout = async () => {
+    setToast({ kind: "loading", text: "Generating workout..." });
     try {
+      const res = await fetch("/api/routines/plan", {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify({
+          gymProfile: activeGym,
+          focus,
+          durationMinutes: duration,
+          useShortNames: true
+        })
+      });
+      const data = (await res.json()) as {
+        extract?: VideoWorkoutExtract;
+        plan?: CompiledRoutinePlan;
+        error?: string;
+      };
+      if (!res.ok || !data.extract || !data.plan) {
+        setToast({ kind: "error", text: data.error ?? "Could not generate workout." });
+        return;
+      }
+      applyWorkout(data.extract, data.plan);
+      setToast(null);
+    } catch {
+      setToast({ kind: "error", text: "Network error." });
+    }
+  };
+
+  const handleSaveToHevy = async () => {
+    if (!extract || !plan) return;
+    if ((syncMode === "append" || syncMode === "replace") && !targetRoutineId) {
+      setToast({ kind: "error", text: "Choose a target routine." });
+      return;
+    }
+    setShowSaveModal(false);
+    setToast({ kind: "loading", text: "Saving to Hevy..." });
+    try {
+      const title = workoutTitle.trim() || plan.hevyPostRoutinePayload.routine.title;
       const res = await fetch("/api/hevy/routines/sync", {
         method: "POST",
         headers: buildHeaders(true),
@@ -1209,214 +560,58 @@ export function ReelToRackStudio(props: {
           extract,
           gymProfile: activeGym,
           slotResolutionOverrides: slotOverrides,
-          skipGymAdaptationSlots: skipSwapSlots,
-          syncMode: mode,
-          targetRoutineId: targetId,
-          useShortNames,
-          customRoutineTitle: customRoutineTitle.trim() || null,
-          customExerciseTitles,
-          folderChoice
+          syncMode,
+          targetRoutineId: syncMode === "create" ? null : targetRoutineId,
+          useShortNames: true,
+          customRoutineTitle: title,
+          customExerciseTitles: customExTitles,
+          folderChoice:
+            syncMode === "create"
+              ? {
+                  mode: folderMode,
+                  folderId: folderMode === "existing" ? selectedFolderId : null,
+                  newFolderTitle: folderMode === "new" ? newFolderTitle.trim() || "Workouts" : null
+                }
+              : undefined
         })
       });
       const data = (await res.json()) as {
-        ok?: boolean;
         reasonCode?: string;
         existingRoutines?: ExistingHevyRoutineSummary[];
         backupSnapshot?: StoredSnapshotItem;
         message?: string;
-        hevyDeepLink?: string;
         error?: string;
       };
-
-      if (res.status === 409 && data.reasonCode === "ROUTINE_LIMIT_EXCEEDED") {
-        const latestRoutines = data.existingRoutines ?? routines;
-        const safeTarget =
-          latestRoutines.find((r) => !isProtectedMegaRoutine(r) && r.exerciseCount <= 4) ??
-          latestRoutines.find((r) => !isProtectedMegaRoutine(r)) ??
-          latestRoutines[0];
-        setSyncModeChoice("append");
-        if (safeTarget) setSyncTargetRoutineId(safeTarget.id);
-        setShowSyncModal(true);
-        setStatusNotice({
+      if (res.status === 403 && data.reasonCode === "HEVY_ROUTINE_LIMIT_REACHED") {
+        const list = data.existingRoutines ?? sessionState?.existingHevyRoutines ?? [];
+        const firstEditable = list.find((r) => !isProtectedRoutine(r));
+        setSyncMode("append");
+        setTargetRoutineId(firstEditable?.id ?? list[0]?.id ?? null);
+        setShowSaveModal(true);
+        setToast({
           kind: "error",
-          message:
-            "Free Hevy accounts support up to 4 routines. Choose Append below to add these exercises into an existing routine while keeping previous exercises."
+          text: "Hevy Free limit (4 routines) reached — add to or replace an existing routine."
         });
         return;
       }
-
-      if (!res.ok || !data.ok) {
-        setStatusNotice({
-          kind: "error",
-          message: data.error ?? "Routine sync failed."
-        });
+      if (!res.ok) {
+        setToast({ kind: "error", text: data.error ?? "Failed to save routine." });
         return;
       }
-
-      if (data.backupSnapshot) {
-        persistLocalSnapshot(data.backupSnapshot);
-      }
-      setStatusNotice({
-        kind: "success",
-        message: cleanDisplayArrows(data.message ?? "Saved to Hevy — Open Hevy to Train!"),
-        hevyDeepLink: data.hevyDeepLink,
-        undoSnapshot: mode !== "create" ? data.backupSnapshot : undefined
-      });
       await refreshSession();
-    } catch {
-      setStatusNotice({ kind: "error", message: "Network error while syncing to Hevy." });
-    }
-  };
-
-  const handleRunDemoGymScan = async () => {
-    setStatusNotice({
-      kind: "loading",
-      message: "Scanning 15-second hotel gym walkthrough..."
-    });
-    try {
-      const res = await fetch("/api/gyms/scan", {
-        method: "POST",
-        headers: buildHeaders(true),
-        body: JSON.stringify({ demoScan: true, gymName: cameraGymName.trim() || undefined })
-      });
-      const data = (await res.json()) as { gym?: GymProfile; error?: string };
-      if (!res.ok || !data.gym) {
-        setStatusNotice({ kind: "error", message: data.error ?? "Gym scan failed." });
-        return;
-      }
-      const scanned = data.gym;
-      await persistGymChange(scanned);
-      await recompileDeterministic(extract, scanned, slotOverrides, skipSwapSlots);
-      setStatusNotice({
+      setToast({
         kind: "success",
-        message: `Active gym updated to "${scanned.name}" (50 lb max DBs · 10 lb cable stack).`,
-        ctaLabel: `Prepare Routine for ${scanned.name} →`,
-        onCta: () => {
-          setActiveTab("import");
-          setBuildMode("gym_plan");
-          void handleGenerateGymPlan(scanned, planFocus, planDuration);
-        }
+        text: data.message ?? `Saved "${title}" to Hevy`,
+        undoSnapshot: data.backupSnapshot,
+        openHevy: true
       });
     } catch {
-      setStatusNotice({ kind: "error", message: "Gym scan failed." });
+      setToast({ kind: "error", text: "Network error saving to Hevy." });
     }
   };
 
-  const handleUploadGymVideo = async (file: File, nameOverride?: string) => {
-    const chosenName =
-      nameOverride?.trim() || cameraGymName.trim() || file.name.replace(/\.[^.]+$/, "");
-    setStatusNotice({
-      kind: "loading",
-      message: `Analyzing "${chosenName}" equipment & weight stacks...`
-    });
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      form.append("gymName", chosenName);
-      form.append("unitSystem", activeGym.unitSystem);
-
-      const res = await fetch("/api/gyms/scan", {
-        method: "POST",
-        headers: buildHeaders(false),
-        body: form
-      });
-      const data = (await res.json()) as { gym?: GymProfile; error?: string };
-      if (!res.ok || !data.gym) {
-        setStatusNotice({ kind: "error", message: data.error ?? "Gym video scan failed." });
-        return;
-      }
-      const scanned = data.gym;
-      await persistGymChange(scanned);
-      await recompileDeterministic(extract, scanned, slotOverrides, skipSwapSlots);
-      setStatusNotice({
-        kind: "success",
-        message: `Saved gym "${scanned.name}" and adapted active routine.`,
-        ctaLabel: `Prepare Routine for ${scanned.name} →`,
-        onCta: () => {
-          setActiveTab("import");
-          setBuildMode("gym_plan");
-          void handleGenerateGymPlan(scanned, planFocus, planDuration);
-        }
-      });
-    } catch {
-      setStatusNotice({ kind: "error", message: "Gym video upload failed." });
-    }
-  };
-
-  const handleToggleHardwareBit = async (key: keyof GymProfile["specificHardware"]) => {
-    const updated: GymProfile = {
-      ...activeGym,
-      id: activeGym.source === "preset" ? `custom-${activeGym.id}` : activeGym.id,
-      source: "custom",
-      specificHardware: {
-        ...activeGym.specificHardware,
-        [key]: !activeGym.specificHardware[key]
-      }
-    };
-    await persistGymChange(updated);
-    await recompileDeterministic(extract, updated, slotOverrides, skipSwapSlots);
-  };
-
-  const handleUpdateIncrement = async (
-    field: "dumbbellMax" | "cableStackStep" | "cableHasAddOnMicroWeight",
-    value: number | boolean
-  ) => {
-    const updated: GymProfile = {
-      ...activeGym,
-      id: activeGym.source === "preset" ? `custom-${activeGym.id}` : activeGym.id,
-      source: "custom",
-      increments: {
-        ...activeGym.increments,
-        [field]: value
-      }
-    };
-    await persistGymChange(updated);
-    await recompileDeterministic(extract, updated, slotOverrides, skipSwapSlots);
-  };
-
-  const handleSimulateWebhook = async (
-    scenario: "bridge_milestone" | "clear_bridge_level_up"
-  ) => {
-    setStatusNotice({
-      kind: "loading",
-      message: "Running post-workout progression evaluation..."
-    });
-    try {
-      const res = await fetch("/api/hevy/webhook/simulate", {
-        method: "POST",
-        headers: buildHeaders(true),
-        body: JSON.stringify({ scenario })
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        decisions?: Array<{ summary: string }>;
-        error?: string;
-      };
-      if (!res.ok || !data.ok) {
-        setStatusNotice({
-          kind: "error",
-          message: data.error ?? "Progression simulation failed."
-        });
-        return;
-      }
-      const lines = (data.decisions ?? [])
-        .map((d) => cleanDisplayArrows(d.summary))
-        .join(" · ");
-      await refreshSession();
-      setStatusNotice({
-        kind: "success",
-        message: `Progression applied: ${lines}`
-      });
-    } catch {
-      setStatusNotice({ kind: "error", message: "Simulation request failed." });
-    }
-  };
-
-  const handleUndoSnapshot = async (snap: StoredSnapshotItem) => {
-    setStatusNotice({
-      kind: "loading",
-      message: "Restoring routine backup in Hevy..."
-    });
+  const handleUndo = async (snap: StoredSnapshotItem) => {
+    setToast({ kind: "loading", text: "Restoring previous routine..." });
     try {
       const res = await fetch("/api/hevy/routines/undo", {
         method: "POST",
@@ -1431,161 +626,177 @@ export function ReelToRackStudio(props: {
             : undefined
         })
       });
-      const data = (await res.json()) as { ok?: boolean; summary?: string; error?: string };
-      if (!res.ok || !data.ok) {
-        setStatusNotice({ kind: "error", message: data.error ?? "Restore failed." });
+      const data = (await res.json()) as { summary?: string; error?: string };
+      if (!res.ok) {
+        setToast({ kind: "error", text: data.error ?? "Restore failed." });
         return;
       }
       await refreshSession();
-      setStatusNotice({
-        kind: "success",
-        message: data.summary ?? "Previous routine restored in Hevy."
-      });
+      setToast({ kind: "success", text: cleanArrows(data.summary ?? "Restored previous routine.") });
     } catch {
-      setStatusNotice({ kind: "error", message: "Network error while restoring backup." });
+      setToast({ kind: "error", text: "Network error." });
     }
   };
 
-  const mergedSnapshots: StoredSnapshotItem[] = (() => {
-    const map = new Map<string, StoredSnapshotItem>();
-    for (const s of localSnapshots) map.set(s.snapshotId, s);
-    for (const s of sessionState?.snapshots ?? []) {
-      if (!map.has(s.snapshotId)) map.set(s.snapshotId, s);
+  const handleRenameRoutine = async (routineId: string) => {
+    const clean = routineNameDraft.trim();
+    if (!clean) return;
+    setRenamingRoutineId(null);
+    setToast({ kind: "loading", text: "Renaming..." });
+    try {
+      const res = await fetch("/api/hevy/routines/rename", {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify({ routineId, newTitle: clean })
+      });
+      const data = (await res.json()) as {
+        backupSnapshot?: StoredSnapshotItem;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setToast({ kind: "error", text: data.error ?? "Rename failed." });
+        return;
+      }
+      await refreshSession();
+      setToast({
+        kind: "success",
+        text: data.message ?? `Renamed to "${clean}"`,
+        undoSnapshot: data.backupSnapshot
+      });
+    } catch {
+      setToast({ kind: "error", text: "Network error." });
     }
-    return Array.from(map.values()).sort((a, b) =>
-      b.createdAtIso.localeCompare(a.createdAtIso)
-    );
-  })();
+  };
 
-  const swapCount = plan.slots.filter((s) => s.gymSwapApplied !== null).length;
-  const compiledTotalSets = plan.hevyPostRoutinePayload.routine.exercises.reduce(
-    (s, ex) => s + ex.sets.length,
-    0
-  );
-  const existingRoutines = sessionState?.existingHevyRoutines ?? [];
-  const existingFolders = sessionState?.existingHevyFolders ?? [];
+  // Gym Helpers (Deduplicated by Name)
+  const saveGymUpdate = async (updated: GymProfile) => {
+    const next = gyms.some((g) => g.id === updated.id)
+      ? gyms.map((g) => (g.id === updated.id ? updated : g))
+      : [...gyms, updated];
+    setGyms(next);
+    setActiveGymId(updated.id);
+    persistGymsLocally(next, updated.id);
+    await recompileForGym(extract, updated, slotOverrides, customExTitles);
+    fetch("/api/gyms/scan", {
+      method: "POST",
+      headers: buildHeaders(true),
+      body: JSON.stringify({ saveCustomGym: updated })
+    }).catch(() => undefined);
+  };
+
+  const handleAddOrSelectGym = async (rawName: string, presetId = "commercial-full") => {
+    const clean = rawName.trim();
+    if (!clean) return;
+    const existing = gyms.find((g) => g.name.trim().toLowerCase() === clean.toLowerCase());
+    if (existing) {
+      setActiveGymId(existing.id);
+      persistGymsLocally(gyms, existing.id);
+      setShowAddGym(false);
+      setNewGymName("");
+      await recompileForGym(extract, existing, slotOverrides, customExTitles);
+      return;
+    }
+    const base = GYM_PRESETS.find((p) => p.id === presetId) ?? DEFAULT_MY_GYM;
+    const created: GymProfile = {
+      ...base,
+      id: `gym-${Date.now().toString(36)}`,
+      name: clean.slice(0, 48),
+      source: "custom"
+    };
+    setShowAddGym(false);
+    setNewGymName("");
+    await saveGymUpdate(created);
+  };
+
+  const handleDeleteActiveGym = async () => {
+    if (gyms.length <= 1) return;
+    const remaining = gyms.filter((g) => g.id !== activeGym.id);
+    const nextActive = remaining[0] ?? DEFAULT_MY_GYM;
+    setGyms(remaining);
+    setActiveGymId(nextActive.id);
+    persistGymsLocally(remaining, nextActive.id);
+    await recompileForGym(extract, nextActive, slotOverrides, customExTitles);
+  };
+
   const isConnected = Boolean(sessionState?.connected);
-
-  const liveCompiledTrace = [
-    ...agenticSteps.filter((line) => !/^\d{2}:\d{2}\s*—/.test(line)).map(cleanDisplayArrows),
-    ...plan.slots.map((slot) => {
-      const ts = slot.formattedTimestamp ? `${slot.formattedTimestamp} — ` : "";
-      const modeTag =
-        slot.resolution === "NATIVE_MATCH"
-          ? `Matched Hevy ID ${slot.matchedTemplate?.id}`
-          : slot.resolution === "CUSTOM_MINT"
-            ? `Custom Template (${slot.customDraft?.exercise.equipment_category} / ${slot.customDraft?.exercise.muscle_group})`
-            : `Library Fallback (${slot.fallbackNativeTemplate?.title})`;
-      return `${ts}${cleanDisplayArrows(slot.finalDisplayName)} → ${modeTag}`;
-    })
-  ];
-
-  const firstSlotByTemplateId = new Map<string, number>();
-  plan.hevyPostRoutinePayload.routine.exercises.forEach((ex, idx) => {
-    if (
-      !ex.exercise_template_id.startsWith("PENDING_") &&
-      !firstSlotByTemplateId.has(ex.exercise_template_id)
-    ) {
-      firstSlotByTemplateId.set(ex.exercise_template_id, idx);
-    }
-  });
-
-  const suggestedGymObj = suggestedGymId
-    ? gyms.find((g) => g.id === suggestedGymId) ?? null
-    : null;
-
-  const folderById = new Map(existingFolders.map((f) => [f.id, f.title]));
+  const routines = sessionState?.existingHevyRoutines ?? [];
+  const folders = sessionState?.existingHevyFolders ?? [];
+  const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f.title])), [folders]);
+  const missingCount = useMemo(
+    () => EQUIPMENT_ITEMS.filter((i) => !activeGym.specificHardware[i.key]).length,
+    [activeGym]
+  );
 
   return (
     <div className="app-shell">
-      {/* ================================================================= */}
-      {/* TOP BAR (Brand · 4-Tab Nav · Active Gym · Theme · Auth)           */}
-      {/* ================================================================= */}
-      <header className="top-header">
-        <div className="brand-cluster">
-          <div className="brand-logo">R2R</div>
-          <div className="brand-title">
-            <span>{BRAND.name}</span>
-          </div>
+      {/* Minimal Top Bar */}
+      <header className="top-bar">
+        <div className="brand-row">
+          <div className="brand-mark">R2R</div>
+          <span className="brand-name">{BRAND.name}</span>
         </div>
 
-        <nav className="desktop-nav" aria-label="Primary">
+        <nav className="desktop-tabs" aria-label="Main">
           <button
             type="button"
-            className={`nav-item ${activeTab === "import" ? "active" : ""}`}
-            onClick={() => setActiveTab("import")}
+            className={`desktop-tab ${activeTab === "workout" ? "active" : ""}`}
+            onClick={() => setActiveTab("workout")}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 8v8M8 12h8" />
             </svg>
-            <span>Build</span>
+            <span>Workout</span>
           </button>
           <button
             type="button"
-            className={`nav-item ${activeTab === "routines" ? "active" : ""}`}
+            className={`desktop-tab ${activeTab === "routines" ? "active" : ""}`}
             onClick={() => setActiveTab("routines")}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="3" y="4" width="18" height="5" rx="1" />
-              <rect x="3" y="13" width="18" height="7" rx="1" />
+              <rect x="3" y="4" width="18" height="6" rx="1.5" />
+              <rect x="3" y="14" width="18" height="6" rx="1.5" />
             </svg>
             <span>Routines</span>
-            {existingRoutines.length > 0 && (
-              <span className="nav-count">{existingRoutines.length}</span>
-            )}
           </button>
           <button
             type="button"
-            className={`nav-item ${activeTab === "gyms" ? "active" : ""}`}
-            onClick={() => setActiveTab("gyms")}
+            className={`desktop-tab ${activeTab === "gym" ? "active" : ""}`}
+            onClick={() => setActiveTab("gym")}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11" />
             </svg>
-            <span>Gyms</span>
-          </button>
-          <button
-            type="button"
-            className={`nav-item ${activeTab === "activity" ? "active" : ""}`}
-            onClick={() => setActiveTab("activity")}
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-            </svg>
-            <span>Activity</span>
-            {mergedSnapshots.length > 0 && (
-              <span className="nav-count">{mergedSnapshots.length}</span>
-            )}
+            <span>Gym</span>
           </button>
         </nav>
 
-        <div className="header-controls">
-          <select
-            aria-label="Active Gym Profile"
-            className="select-control gym-header-select"
-            value={activeGym.id}
-            onChange={(e) => void handleSelectGym(e.target.value)}
+        <div className="top-actions">
+          <button
+            type="button"
+            className="pill-chip gym-top-chip"
+            title="Select or edit gym equipment"
+            onClick={() => setActiveTab("gym")}
           >
-            {gyms.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
+            <span>{activeGym.name}</span>
+            {missingCount > 0 && (
+              <span style={{ color: "var(--warn)", fontSize: 11.5 }}>· {missingCount} off</span>
+            )}
+          </button>
 
           <button
             type="button"
-            className="icon-btn"
-            aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
-            title={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
+            className="circle-btn"
+            aria-label="Toggle theme"
             onClick={toggleTheme}
           >
             {theme === "light" ? (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
               </svg>
             ) : (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <circle cx="12" cy="12" r="5" />
                 <path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72 1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
               </svg>
@@ -1594,82 +805,80 @@ export function ReelToRackStudio(props: {
 
           <button
             type="button"
-            className="btn btn-sm"
-            aria-label="API Quota and Gemini Key Settings"
-            onClick={() => setShowByokModal(true)}
+            className="circle-btn"
+            aria-label="Gemini API Key"
+            title="Optional Gemini API Key"
+            onClick={() => setShowKeyModal(true)}
           >
-            {byokKey.trim()
-              ? "API Key"
-              : `${sessionState?.costShield.remainingGlobalCalls ?? 150} left`}
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="7.5" cy="15.5" r="4.5" />
+              <path d="m10.8 12.2 9.2-9.2M17 6l3 3" />
+            </svg>
           </button>
 
-          {!sessionLoaded ? (
-            <span className="tag-pill tag-neutral">…</span>
-          ) : isConnected ? (
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <span className="tag-pill tag-ok">
-                <span className="live-dot" />
-                <span>@{sessionState?.username ?? "connected"}</span>
+          {!sessionLoaded ? null : isConnected ? (
+            <>
+              <span className="auth-badge">
+                <span className="dot-live" />
+                <span>@{sessionState?.username ?? "hevy"}</span>
               </span>
               <button
                 type="button"
-                className="btn btn-sm btn-ghost"
+                className="circle-btn"
+                aria-label="Sign out of Hevy"
+                title="Sign out"
                 onClick={async () => {
                   await fetch("/api/hevy/oauth/disconnect", { method: "POST" });
-                  setStatusNotice({ kind: "success", message: "Signed out of Hevy." });
                   await refreshSession();
+                  setToast({ kind: "success", text: "Signed out" });
                 }}
               >
-                Sign out
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+                </svg>
               </button>
-            </div>
+            </>
           ) : (
-            <a href="/api/hevy/oauth/start" className="btn btn-primary btn-sm">
+            <a href="/api/hevy/oauth/start" className="pill-chip primary">
               Connect Hevy
             </a>
           )}
         </div>
       </header>
 
-      {/* ================================================================= */}
-      {/* UNIFIED STATUS BANNER                                             */}
-      {/* ================================================================= */}
-      {statusNotice && (
+      {/* Single Minimal Toast */}
+      {toast && (
         <div
           role="status"
-          aria-live="polite"
-          className={`status-bar status-${statusNotice.kind}`}
+          className={`toast-bar ${toast.kind === "success" ? "success" : toast.kind === "error" ? "error" : ""}`}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-            {statusNotice.kind === "loading" && <span className="spinner" />}
-            <span>{statusNotice.message}</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+            {toast.kind === "loading" && <span className="spinner" />}
+            <span>{toast.text}</span>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-            {statusNotice.ctaLabel && statusNotice.onCta && (
-              <button type="button" className="btn btn-sm btn-primary" onClick={statusNotice.onCta}>
-                {statusNotice.ctaLabel}
-              </button>
-            )}
-            {statusNotice.undoSnapshot && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+            {toast.undoSnapshot && (
               <button
                 type="button"
-                className="btn btn-sm"
-                onClick={() => void handleUndoSnapshot(statusNotice.undoSnapshot!)}
+                className="pill-chip"
+                style={{ height: 28, fontSize: 12 }}
+                onClick={() => void handleUndo(toast.undoSnapshot!)}
               >
                 Undo
               </button>
             )}
-            {statusNotice.hevyDeepLink && (
-              <a href={statusNotice.hevyDeepLink} className="btn btn-sm btn-primary">
-                Open Hevy →
+            {toast.openHevy && (
+              <a href="hevy://" className="pill-chip primary" style={{ height: 28, fontSize: 12 }}>
+                Open Hevy
               </a>
             )}
-            {statusNotice.kind !== "loading" && (
+            {toast.kind !== "loading" && (
               <button
                 type="button"
-                className="icon-close"
-                aria-label="Dismiss message"
-                onClick={() => setStatusNotice(null)}
+                className="circle-btn"
+                style={{ width: 26, height: 26, border: 0 }}
+                aria-label="Dismiss"
+                onClick={() => setToast(null)}
               >
                 ×
               </button>
@@ -1678,1461 +887,937 @@ export function ReelToRackStudio(props: {
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* TAB 1: BUILD (From Video / Reel  OR  Plan for My Gym)             */}
-      {/* ================================================================= */}
-      {activeTab === "import" && (
-        <div className="page-section">
-          <section className="surface-card">
-            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-              <div className="segmented-bar" role="tablist" aria-label="Routine Source">
+      <main className="main-stack">
+        {/* =============================================================== */}
+        {/* TAB 1: WORKOUT (Import Link/Clip OR Lyfta-Style Generate)       */}
+        {/* =============================================================== */}
+        {activeTab === "workout" && (
+          <>
+            <section className="card">
+              <div className="mode-switch" role="tablist">
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={buildMode === "video"}
-                  className={`segment-btn ${buildMode === "video" ? "active" : ""}`}
-                  onClick={() => setBuildMode("video")}
+                  aria-selected={sourceMode === "link"}
+                  className={`mode-btn ${sourceMode === "link" ? "active" : ""}`}
+                  onClick={() => setSourceMode("link")}
                 >
-                  From Video or Reel
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                  </svg>
+                  <span>Video / Reel</span>
                 </button>
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={buildMode === "gym_plan"}
-                  className={`segment-btn ${buildMode === "gym_plan" ? "active" : ""}`}
-                  onClick={() => setBuildMode("gym_plan")}
+                  aria-selected={sourceMode === "generate"}
+                  className={`mode-btn ${sourceMode === "generate" ? "active" : ""}`}
+                  onClick={() => setSourceMode("generate")}
                 >
-                  Plan for {activeGym.name.split("(")[0]!.trim()}
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M12 3v4M12 17v4M3 12h4M17 12h4m-2.9-6.1-2.8 2.8M8.7 15.3l-2.8 2.8m0-12.2 2.8 2.8m6.6 6.6 2.8 2.8" />
+                  </svg>
+                  <span>Generate</span>
                 </button>
               </div>
 
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost"
-                style={{ maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}
-                onClick={() => setActiveTab("gyms")}
-              >
-                Gym: {activeGym.name.split("(")[0]!.trim()} (
-                {HARDWARE_LABELS.filter((hw) => !activeGym.specificHardware[hw.key]).length}{" "}
-                missing) →
-              </button>
-            </div>
-
-            {buildMode === "video" ? (
-              <>
-                <h1 className="section-title" style={{ marginTop: 14 }}>
-                  Import a workout video into Hevy
-                </h1>
-                <p className="section-sub">
-                  Paste a YouTube video, Short, or Instagram Reel. Lifts match to Hevy&apos;s
-                  library first, missing movements become Custom Exercises, and equipment adapts to{" "}
-                  <strong>{activeGym.name}</strong>.
-                </p>
-
-                <form
-                  className="url-form"
-                  onSubmit={(e) => void handleExtractFromUrl(e)}
-                  noValidate
-                >
-                  <input
-                    type="url"
-                    aria-label="Workout Video URL"
-                    className={`text-input ${urlValidationError ? "invalid" : ""}`}
-                    placeholder="Paste YouTube, YouTube Shorts, Instagram Reel, or TikTok link…"
-                    value={videoUrlInput}
-                    onChange={(e) => {
-                      setVideoUrlInput(e.target.value);
-                      if (urlValidationError) setUrlValidationError(null);
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={statusNotice?.kind === "loading"}
-                  >
-                    Import Video →
-                  </button>
-                </form>
-                {urlValidationError && (
-                  <div className="field-error" role="alert">
-                    {urlValidationError}
-                  </div>
-                )}
-
-                <div
-                  style={{
-                    marginTop: 12,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: 8
-                  }}
-                >
-                  <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                    Sample workouts
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    onClick={() => setShowMoreImportOptions((p) => !p)}
-                  >
-                    {showMoreImportOptions || socialClipPrompt
-                      ? "Hide clip upload & text flow"
-                      : "Upload .mp4 clip or type compound flow"}
-                  </button>
-                </div>
-
-                {(showMoreImportOptions || socialClipPrompt) && (
-                  <div className={`sub-box ${socialClipPrompt ? "highlight" : ""}`}>
-                    <div
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: 10
-                      }}
+              {sourceMode === "link" ? (
+                <>
+                  <form className="link-bar" onSubmit={(e) => void handleImportUrl(e)} noValidate>
+                    <input
+                      type="url"
+                      className="input-box"
+                      placeholder="YouTube or Instagram Reel link"
+                      value={urlInput}
+                      onChange={(e) => setUrlInput(e.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      className="compact-btn"
+                      disabled={toast?.kind === "loading"}
                     >
-                      <div style={{ fontSize: 13 }}>
-                        {socialClipPrompt ? (
-                          <strong>{socialClipPrompt.reason}</strong>
-                        ) : (
-                          <span style={{ color: "var(--text-secondary)" }}>
-                            Upload a saved Reel/TikTok video clip or type a compound chain directly:
-                          </span>
-                        )}
-                      </div>
-                      <div>
-                        <input
-                          ref={workoutClipInputRef}
-                          type="file"
-                          accept="video/mp4,video/quicktime,video/webm"
-                          style={{ display: "none" }}
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) void handleUploadWorkoutClip(f);
-                          }}
-                        />
+                      Import
+                    </button>
+                  </form>
+
+                  <div className="filter-pills">
+                    <input
+                      ref={videoInputRef}
+                      type="file"
+                      accept="video/mp4,video/quicktime,video/webm"
+                      style={{ display: "none" }}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) setPickedVideoFile(f);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className={`pill-chip ${pickedVideoFile ? "active" : ""}`}
+                      onClick={() => videoInputRef.current?.click()}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <rect x="2" y="4" width="20" height="16" rx="3" />
+                        <polygon points="10 9 15 12 10 15 10 9" />
+                      </svg>
+                      <span>{pickedVideoFile ? pickedVideoFile.name.slice(0, 22) : "Video file"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`pill-chip ${showTextBox ? "active" : ""}`}
+                      onClick={() => setShowTextBox((v) => !v)}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                      </svg>
+                      <span>Paste text</span>
+                    </button>
+
+                    {pickedVideoFile && (
+                      <>
                         <button
                           type="button"
-                          className="btn btn-sm"
-                          onClick={() => workoutClipInputRef.current?.click()}
+                          className="pill-chip primary"
+                          onClick={() => void handleExtractVideoFile()}
                         >
-                          Upload Video (.mp4 / .mov)
+                          Extract
                         </button>
-                      </div>
-                    </div>
+                        <button
+                          type="button"
+                          className="circle-btn"
+                          aria-label="Remove file"
+                          onClick={() => setPickedVideoFile(null)}
+                        >
+                          ×
+                        </button>
+                      </>
+                    )}
+                  </div>
 
-                    <form
-                      onSubmit={(e) => void handleExtractFromCaptionFlow(e)}
-                      style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
-                    >
-                      <input
-                        type="text"
-                        aria-label="Reel Caption or Compound Exercise Flow"
-                        className="text-input"
-                        style={{ minHeight: 38, padding: "7px 12px", fontSize: 13 }}
-                        placeholder="e.g. Barbell DL → Hang Clean → OHP 4x5; KB Around the World 3x10"
-                        value={captionFlowInput}
-                        onChange={(e) => setCaptionFlowInput(e.target.value)}
+                  {showTextBox && (
+                    <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                      <textarea
+                        className="textarea-box"
+                        placeholder="e.g. Deadlift -> Hang Clean -> OHP 4x5, Incline DB Press 3x10"
+                        value={textInput}
+                        onChange={(e) => setTextInput(e.target.value)}
                       />
                       <button
-                        type="submit"
-                        className="btn btn-sm"
-                        disabled={statusNotice?.kind === "loading" || !captionFlowInput.trim()}
+                        type="button"
+                        className="compact-btn"
+                        style={{ alignSelf: "flex-end", height: 38 }}
+                        onClick={() => void handleImportText()}
                       >
-                        Compile Flow →
+                        Build
                       </button>
-                    </form>
-                  </div>
-                )}
-
-                <div className="sample-grid">
-                  {props.demoScenarios.map((sc) => (
-                    <button
-                      key={sc.id}
-                      type="button"
-                      className={`sample-card ${selectedDemoId === sc.id ? "selected" : ""}`}
-                      onClick={() => void handleLoadDemoScenario(sc)}
-                    >
-                      <span className="tag-pill tag-neutral">{sc.badge}</span>
-                      <div className="sample-card-title">{cleanDisplayArrows(sc.title)}</div>
-                      <div className="sample-card-sub">{sc.subtitle}</div>
-                    </button>
-                  ))}
-                </div>
-
-                {suggestedGymObj && (
-                  <div className="inline-callout" style={{ marginTop: 12 }}>
-                    <span>
-                      Keeping your active gym (<strong>{activeGym.name}</strong>). Preview how this
-                      workout adapts for <strong>{suggestedGymObj.name}</strong>?
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => void handleSelectGym(suggestedGymObj.id)}
-                    >
-                      Switch to {suggestedGymObj.name} →
-                    </button>
-                  </div>
-                )}
-              </>
-            ) : (
-              /* GYM-TAILORED ROUTINE PLANNER */
-              <div style={{ marginTop: 14 }}>
-                <h1 className="section-title">
-                  Prepare a routine for {activeGym.name}
-                </h1>
-                <p className="section-sub">
-                  Generates a balanced session using only the stations and weight increments
-                  available in <strong>{activeGym.name}</strong> (max dumbbell:{" "}
-                  {activeGym.increments.dumbbellMax} {activeGym.unitSystem}).
-                </p>
-
-                <div className="focus-grid">
-                  {GYM_PLAN_FOCUSES.map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      className={`focus-pill ${planFocus === f.id ? "active" : ""}`}
-                      onClick={() => setPlanFocus(f.id)}
-                    >
-                      <div style={{ fontSize: 13.5, fontWeight: 700 }}>{f.title}</div>
-                      <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{f.desc}</div>
-                    </button>
-                  ))}
-                </div>
-
-                <div
-                  style={{
-                    marginTop: 14,
-                    display: "flex",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 12
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>Duration:</span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* Lyfta-Style Compact Filter Pills */}
+                  <div className="filter-pills">
                     {([30, 45, 60] as const).map((mins) => (
                       <button
                         key={mins}
                         type="button"
-                        className={`btn btn-sm ${planDuration === mins ? "btn-primary" : ""}`}
-                        onClick={() => setPlanDuration(mins)}
+                        className={`pill-chip tnum ${duration === mins ? "active" : ""}`}
+                        onClick={() => setDuration(mins)}
                       >
-                        {mins} min
+                        {mins === 60 ? "1 hr" : `${mins} min`}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="pill-chip"
+                      onClick={() => setActiveTab("gym")}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11" />
+                      </svg>
+                      <span>{activeGym.name}</span>
+                    </button>
+                  </div>
+
+                  {/* Lyfta-Style Visual Muscle Group Tiles */}
+                  <div className="muscle-grid">
+                    {MUSCLE_TILES.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`muscle-tile ${focus === m.id ? "selected" : ""}`}
+                        onClick={() => setFocus(m.id)}
+                      >
+                        <div className="muscle-avatar">
+                          <MuscleGroupSvg focus={m.id} />
+                        </div>
+                        <span className="muscle-label">{m.label}</span>
                       </button>
                     ))}
                   </div>
 
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={statusNotice?.kind === "loading"}
-                    onClick={() => void handleGenerateGymPlan()}
-                  >
-                    Generate Routine →
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* Compiled Routine Preview Surface */}
-          <section className="surface-card">
-            <div className="blueprint-header">
-              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 7 }}>
-                <span className="tag-pill tag-neutral tnum">
-                  {plan.slots.length} exercises · {compiledTotalSets}/{HEVY_MAX_SETS_PER_ROUTINE}{" "}
-                  sets
-                </span>
-                <span className="tag-pill tag-neutral tnum">
-                  Custom Moves: {plan.newCustomMintCount} new ({plan.existingCustomCount}/
-                  {HEVY_FREE_TIER_CUSTOM_EXERCISE_LIMIT} Free cap)
-                </span>
-                {swapCount > 0 && (
-                  <span className="tag-pill tag-warn">
-                    {swapCount} adapted for {plan.gymProfileName}
-                  </span>
-                )}
-              </div>
-
-              <div className="blueprint-title-row">
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 240 }}>
-                  <input
-                    type="text"
-                    aria-label="Hevy Routine Name"
-                    className="title-edit-input"
-                    placeholder="Routine name in Hevy…"
-                    value={customRoutineTitle}
-                    onChange={(e) => setCustomRoutineTitle(e.target.value)}
-                  />
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      const next = !useShortNames;
-                      setUseShortNames(next);
-                      void recompileDeterministic(
-                        extract,
-                        activeGym,
-                        slotOverrides,
-                        skipSwapSlots,
-                        next
-                      );
-                    }}
-                  >
-                    {useShortNames ? "Short Names: On" : "Short Names: Off"}
-                  </button>
-                </div>
-              </div>
-
-              <p className="section-sub" style={{ marginTop: 0 }}>
-                {extract.routineSummary} · Est. {extract.estimatedMinutes} min · Tap the routine
-                title above to rename before saving.
-              </p>
-            </div>
-
-            <div className="exercise-list">
-              {plan.slots.map((slot) => {
-                const routineEx =
-                  plan.hevyPostRoutinePayload.routine.exercises[slot.slotIndex];
-                const workingSets =
-                  routineEx?.sets.filter((s) => s.type !== "warmup") ?? [];
-                const warmupCount =
-                  routineEx?.sets.filter((s) => s.type === "warmup").length ?? 0;
-                const repRange = workingSets[0]?.rep_range;
-                const templateId = routineEx?.exercise_template_id ?? "";
-                const duplicatePrimaryIdx =
-                  !templateId.startsWith("PENDING_") &&
-                  firstSlotByTemplateId.get(templateId) !== undefined &&
-                  firstSlotByTemplateId.get(templateId) !== slot.slotIndex
-                    ? firstSlotByTemplateId.get(templateId)!
-                    : null;
-
-                return (
-                  <div
-                    key={slot.slotIndex}
-                    className={`exercise-card ${slot.gymSwapApplied ? "swapped" : ""}`}
-                  >
-                    <div className="exercise-top">
-                      <div style={{ display: "flex", alignItems: "flex-start", gap: 11, minWidth: 0, flex: 1 }}>
-                        <span className="exercise-index">{slot.slotIndex + 1}</span>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          {editingSlotTitleIdx === slot.slotIndex ? (
-                            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                              <input
-                                type="text"
-                                aria-label="Custom Exercise Name"
-                                className="text-input"
-                                style={{ minHeight: 34, padding: "4px 10px", fontSize: 14, maxWidth: 300 }}
-                                value={slotTitleDraft}
-                                onChange={(e) => setSlotTitleDraft(e.target.value)}
-                              />
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-primary"
-                                onClick={() => void handleSaveSlotCustomTitle(slot.slotIndex)}
-                              >
-                                Save
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                onClick={() => setEditingSlotTitleIdx(null)}
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                              <span className="exercise-name">
-                                {cleanDisplayArrows(slot.finalDisplayName)}
-                              </span>
-                              {slot.resolution === "CUSTOM_MINT" && (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-ghost"
-                                  style={{ padding: "2px 7px", minHeight: 26, fontSize: 11.5 }}
-                                  onClick={() => {
-                                    setEditingSlotTitleIdx(slot.slotIndex);
-                                    setSlotTitleDraft(cleanDisplayArrows(slot.finalDisplayName));
-                                  }}
-                                >
-                                  Rename
-                                </button>
-                              )}
-                            </div>
-                          )}
-
-                          {slot.resolution === "NATIVE_FALLBACK" && (
-                            <div className="exercise-variant-sub">
-                              Library match for {cleanDisplayArrows(slot.originalMovementName)}
-                            </div>
-                          )}
-
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
-                            {slot.formattedTimestamp && (
-                              <span className="tag-pill tag-neutral tnum">
-                                {slot.formattedTimestamp}
-                              </span>
-                            )}
-                            {slot.resolution === "NATIVE_MATCH" && (
-                              <span className="tag-pill tag-neutral">Hevy Library</span>
-                            )}
-                            {slot.resolution === "CUSTOM_MINT" && (
-                              <span className="tag-pill tag-brand">
-                                Custom Move · {slot.customDraft?.exercise.equipment_category} ·{" "}
-                                {slot.customDraft?.exercise.muscle_group}
-                              </span>
-                            )}
-                            {slot.resolution === "NATIVE_FALLBACK" && (
-                              <span className="tag-pill tag-warn">Library Fallback</span>
-                            )}
-                            {slot.complexMultiplier > 1 && (
-                              <span className="tag-pill tag-neutral">
-                                {slot.complexMultiplier}-Move Complex
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {slot.customDraft && (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          title={
-                            slot.resolution === "CUSTOM_MINT"
-                              ? `Switch to ${slot.fallbackNativeTemplate?.title ?? "library exercise"}`
-                              : `Create custom exercise "${cleanDisplayArrows(slot.customDraft.exercise.title)}"`
-                          }
-                          onClick={() =>
-                            void handleToggleSlotCustomResolution(
-                              slot.slotIndex,
-                              slot.resolution
-                            )
-                          }
-                        >
-                          {slot.resolution === "CUSTOM_MINT"
-                            ? "Use Library Lift"
-                            : "Create Custom Move"}
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="stat-pills">
-                      <span className="stat-pill">
-                        {workingSets.length} sets
-                        {warmupCount > 0 ? ` + ${warmupCount} warmup` : ""}
-                      </span>
-                      <span className="stat-pill">
-                        {repRange
-                          ? `${repRange.start}–${repRange.end} reps`
-                          : `${workingSets[0]?.reps ?? 10} reps`}
-                      </span>
-                      <span className="stat-pill">{routineEx?.rest_seconds ?? 90}s rest</span>
-                      {slot.quantizedDisplayLoad && (
-                        <span className="stat-pill">
-                          {slot.quantizedDisplayLoad.value} {slot.quantizedDisplayLoad.unit} (
-                          {slot.quantizedDisplayLoad.weightKg} kg) ·{" "}
-                          {formatIncrementStepLabel(slot, activeGym.unitSystem)}
-                        </span>
-                      )}
-                      {routineEx?.superset_id != null && (
-                        <span className="stat-pill">Superset A{routineEx.superset_id}</span>
-                      )}
-                    </div>
-
-                    {duplicatePrimaryIdx !== null && (
-                      <div className="inline-callout">
-                        <span>
-                          Matches the same Hevy template as Exercise #{duplicatePrimaryIdx + 1}.
-                        </span>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() =>
-                            void handleMergeDuplicateSlots(duplicatePrimaryIdx, slot.slotIndex)
-                          }
-                        >
-                          Merge Sets (+{workingSets.length} sets)
-                        </button>
-                      </div>
-                    )}
-
-                    {slot.gymSwapApplied && (
-                      <div className="inline-callout">
-                        <span>
-                          Adapted from{" "}
-                          <strong>{cleanDisplayArrows(slot.originalMovementName)}</strong>:{" "}
-                          {slot.gymSwapApplied.reason}
-                        </span>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => void handleToggleSkipGymSwap(slot.slotIndex)}
-                        >
-                          Keep Original
-                        </button>
-                      </div>
-                    )}
-
-                    {skipSwapSlots.includes(slot.slotIndex) && (
-                      <div className="inline-callout">
-                        <span>
-                          Keeping original movement (
-                          {cleanDisplayArrows(slot.originalMovementName)}).
-                        </span>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => void handleToggleSkipGymSwap(slot.slotIndex)}
-                        >
-                          Apply {activeGym.name} Swap
-                        </button>
-                      </div>
-                    )}
-
-                    {slot.pinnedExerciseNotes && (
-                      <div className="cue-note">{cleanDisplayArrows(slot.pinnedExerciseNotes)}</div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="sync-bar">
-              <div style={{ fontSize: 13.5, color: "var(--text-secondary)", maxWidth: 520 }}>
-                {isConnected
-                  ? existingRoutines.length >= HEVY_FREE_TIER_ROUTINE_LIMIT
-                    ? `You have ${existingRoutines.length} routines in Hevy. Append these moves onto an existing routine (keeping previous exercises) or replace a slot with 1-Tap Undo.`
-                    : "Save as a new routine in Hevy (choose folder or My Routines) or append onto an existing routine."
-                  : "Connect your Hevy account to save routines directly to your phone, or run a sandbox preview."}
-              </div>
-
-              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
-                {isConnected ? (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={statusNotice?.kind === "loading"}
-                    onClick={() => openSyncReviewModal()}
-                  >
-                    Save to Hevy →
-                  </button>
-                ) : (
-                  <>
+                  <div style={{ marginTop: 14 }}>
                     <button
                       type="button"
-                      className="btn"
-                      disabled={statusNotice?.kind === "loading"}
-                      onClick={() => void executeSyncToHevy({ mode: "create" })}
+                      className="primary-pill-btn"
+                      disabled={toast?.kind === "loading"}
+                      onClick={() => void handleGenerateWorkout()}
                     >
-                      Preview Sandbox Sync
+                      Generate Workout
                     </button>
-                    <a href="/api/hevy/oauth/start" className="btn btn-primary">
-                      Connect Hevy →
+                  </div>
+                </>
+              )}
+            </section>
+
+            {/* Lyfta-Inspired Clean Exercise List (Only Rendered When Active) */}
+            {plan && (
+              <section className="card">
+                <div className="workout-title-row">
+                  <input
+                    type="text"
+                    aria-label="Workout Title"
+                    className="workout-title-input"
+                    value={workoutTitle}
+                    onChange={(e) => setWorkoutTitle(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="circle-btn"
+                    aria-label="Clear workout"
+                    title="Clear"
+                    onClick={() => {
+                      setPlan(null);
+                      setExtract(null);
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div className="count-subtitle">{plan.slots.length} Exercises</div>
+
+                <div className="exercise-rows">
+                  {plan.slots.map((slot) => {
+                    const ex = plan.hevyPostRoutinePayload.routine.exercises[slot.slotIndex];
+                    const sets = ex?.sets.filter((s) => s.type !== "warmup") ?? [];
+                    const first = sets[0];
+                    const reps = first?.rep_range
+                      ? `${first.rep_range.start ?? first.reps ?? 8}–${first.rep_range.end ?? 12}`
+                      : `${first?.reps ?? 10}`;
+                    const wt = formatWeight(first?.weight_kg, activeGym.unitSystem);
+                    const expanded = expandedSlotIdx === slot.slotIndex;
+
+                    return (
+                      <div key={slot.slotIndex} className="exercise-row">
+                        <div className="exercise-main">
+                          <div className="ex-icon-tile">
+                            <ExerciseTileIcon
+                              name={slot.finalDisplayName}
+                              isComplex={slot.complexMultiplier > 1}
+                            />
+                          </div>
+
+                          <div className="ex-body">
+                            <div className="ex-name">{cleanArrows(slot.finalDisplayName)}</div>
+                            <div className="ex-meta tnum">
+                              <span>
+                                {sets.length} {sets.length === 1 ? "Set" : "Sets"} · {reps} reps
+                                {wt ? ` · ${wt}` : ""}
+                              </span>
+                              {slot.gymSwapApplied && (
+                                <span className="mini-badge adapted">⇄ Adapted</span>
+                              )}
+                              {slot.resolution === "CUSTOM_MINT" && (
+                                <span className="mini-badge custom">✦ Custom</span>
+                              )}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            className="circle-btn"
+                            aria-label="Exercise options"
+                            onClick={() =>
+                              setExpandedSlotIdx(expanded ? null : slot.slotIndex)
+                            }
+                          >
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                              <circle cx="5" cy="12" r="1.8" />
+                              <circle cx="12" cy="12" r="1.8" />
+                              <circle cx="19" cy="12" r="1.8" />
+                            </svg>
+                          </button>
+                        </div>
+
+                        {expanded && (
+                          <div className="ex-drawer">
+                            {slot.gymSwapApplied && (
+                              <div style={{ color: "var(--warn)", fontWeight: 600 }}>
+                                {cleanArrows(slot.gymSwapApplied.reason)}
+                              </div>
+                            )}
+                            {slot.pinnedExerciseNotes && (
+                              <div>{cleanArrows(slot.pinnedExerciseNotes)}</div>
+                            )}
+
+                            {editingSlotIdx === slot.slotIndex ? (
+                              <div style={{ display: "flex", gap: 6 }}>
+                                <input
+                                  type="text"
+                                  className="input-box"
+                                  style={{ height: 34, fontSize: 13 }}
+                                  value={slotNameDraft}
+                                  onChange={(e) => setSlotNameDraft(e.target.value)}
+                                />
+                                <button
+                                  type="button"
+                                  className="pill-chip primary"
+                                  onClick={() => {
+                                    const next = {
+                                      ...customExTitles,
+                                      [slot.slotIndex]: slotNameDraft.trim()
+                                    };
+                                    setCustomExTitles(next);
+                                    setEditingSlotIdx(null);
+                                    void recompileForGym(extract, activeGym, slotOverrides, next);
+                                  }}
+                                >
+                                  Save
+                                </button>
+                              </div>
+                            ) : (
+                              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                {slot.resolution === "CUSTOM_MINT" && (
+                                  <button
+                                    type="button"
+                                    className="pill-chip"
+                                    onClick={() => {
+                                      setEditingSlotIdx(slot.slotIndex);
+                                      setSlotNameDraft(cleanArrows(slot.finalDisplayName));
+                                    }}
+                                  >
+                                    Rename
+                                  </button>
+                                )}
+                                {slot.resolution === "CUSTOM_MINT" && slot.fallbackNativeTemplate && (
+                                  <button
+                                    type="button"
+                                    className="pill-chip"
+                                    onClick={() => {
+                                      const next: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK"> = {
+                                        ...slotOverrides,
+                                        [slot.slotIndex]: "NATIVE_FALLBACK"
+                                      };
+                                      setSlotOverrides(next);
+                                      void recompileForGym(extract, activeGym, next, customExTitles);
+                                    }}
+                                  >
+                                    Use {slot.fallbackNativeTemplate.title}
+                                  </button>
+                                )}
+                                {slot.resolution === "NATIVE_FALLBACK" && (
+                                  <button
+                                    type="button"
+                                    className="pill-chip"
+                                    onClick={() => {
+                                      const next: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK"> = {
+                                        ...slotOverrides,
+                                        [slot.slotIndex]: "CUSTOM_MINT"
+                                      };
+                                      setSlotOverrides(next);
+                                      void recompileForGym(extract, activeGym, next, customExTitles);
+                                    }}
+                                  >
+                                    Use Custom Move
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div style={{ marginTop: 16 }}>
+                  {isConnected ? (
+                    <button
+                      type="button"
+                      className="primary-pill-btn"
+                      onClick={() => {
+                        setSyncMode("create");
+                        setTargetRoutineId(null);
+                        setShowSaveModal(true);
+                      }}
+                    >
+                      Save to Hevy
+                    </button>
+                  ) : (
+                    <a href="/api/hevy/oauth/start" className="primary-pill-btn">
+                      Connect Hevy to Save
                     </a>
-                  </>
-                )}
-              </div>
-            </div>
+                  )}
+                </div>
+              </section>
+            )}
+          </>
+        )}
 
-            <details className="tech-disclosure">
-              <summary>
-                <span>Technical &amp; Hevy API Details</span>
-              </summary>
-              <div className="code-drawer" style={{ marginBottom: 10 }}>
-                {liveCompiledTrace.map((step, i) => (
-                  <div key={i}>▸ {step}</div>
-                ))}
-              </div>
-              <pre className="code-drawer">
-                {JSON.stringify(
-                  {
-                    "POST /v1/exercise_templates": plan.hevyCustomExercisePayloads,
-                    "POST /v1/routines": plan.hevyPostRoutinePayload
-                  },
-                  null,
-                  2
-                )}
-              </pre>
-            </details>
-          </section>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* TAB 2: ROUTINES (Rename in Hevy · Folders Explained · Append)     */}
-      {/* ================================================================= */}
-      {activeTab === "routines" && (
-        <div className="page-section">
-          <section className="surface-card">
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 12
-              }}
-            >
-              <div>
-                <h1 className="section-title">Your Hevy Routines</h1>
-                <p className="section-sub">
-                  Rename any routine directly in Hevy, append new exercises while keeping previous
-                  ones, or replace a slot with automatic Undo backup.
-                </p>
-              </div>
-              {!isConnected && (
-                <a href="/api/hevy/oauth/start" className="btn btn-primary">
-                  Connect Hevy
-                </a>
+        {/* =============================================================== */}
+        {/* TAB 2: ROUTINES (Clean Live Hevy List)                          */}
+        {/* =============================================================== */}
+        {activeTab === "routines" && (
+          <section className="card">
+            <div className="workout-title-row">
+              <h1 style={{ fontSize: 20, fontWeight: 750 }}>Routines</h1>
+              {isConnected && (
+                <button
+                  type="button"
+                  className="circle-btn"
+                  aria-label="Refresh routines"
+                  onClick={() => void refreshSession()}
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+                  </svg>
+                </button>
               )}
             </div>
 
-            {/* Clear Plain-English Guide: Folders vs Routines vs Exercises */}
-            <div className="hierarchy-grid">
-              <div className="hierarchy-item">
-                <strong>1. Folders (Optional Groups)</strong>
-                Collapsible sections on Hevy&apos;s Workout tab (e.g., <em>Main Split</em>,{" "}
-                <em>Travel</em>). Routines without a folder live in <em>My Routines</em>.
+            {!isConnected ? (
+              <div className="quiet-empty">
+                <a href="/api/hevy/oauth/start" className="primary-pill-btn" style={{ maxWidth: 240 }}>
+                  Connect Hevy
+                </a>
               </div>
-              <div className="hierarchy-item">
-                <strong>2. Routines (4 Free · Unlimited Pro)</strong>
-                A single gym session you tap <em>Start Routine</em> on (e.g., <em>Push</em>,{" "}
-                <em>Legs</em>, <em>Flows</em>). Up to 150 total sets per routine.
-              </div>
-              <div className="hierarchy-item">
-                <strong>3. Exercises (7 Custom Free)</strong>
-                Individual lifts inside a routine. Matching Hevy&apos;s 400+ official templates
-                uses 0 custom slots and keeps your PR charts intact.
-              </div>
-            </div>
-
-            {isConnected && existingRoutines.length > 0 ? (
-              <div className="routine-grid">
-                {existingRoutines.map((r) => {
-                  const protectedSlot = isProtectedMegaRoutine(r);
-                  const folderName =
-                    r.folderId != null ? folderById.get(r.folderId) ?? "Folder" : "My Routines";
-                  const isRenamingThis = renamingRoutineId === r.id;
-
+            ) : routines.length === 0 ? (
+              <div className="quiet-empty">No routines in Hevy yet.</div>
+            ) : (
+              <div className="exercise-rows">
+                {routines.map((r) => {
+                  const locked = isProtectedRoutine(r);
+                  const folder = r.folderId ? folderMap.get(r.folderId) : null;
                   return (
-                    <div key={r.id} className="routine-tile">
-                      <div>
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            gap: 8,
-                            flexWrap: "wrap"
-                          }}
-                        >
-                          <span className="tag-pill tag-neutral tnum">
-                            {folderName} · {r.exerciseCount} ex · {r.totalSets ?? 0}/
-                            {HEVY_MAX_SETS_PER_ROUTINE} sets
-                          </span>
-                          {protectedSlot && (
-                            <span
-                              className="tag-pill tag-warn"
-                              title="Protected against full overwrite"
-                            >
-                              Protected
-                            </span>
-                          )}
-                        </div>
-
-                        {isRenamingThis ? (
-                          <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
-                            <input
-                              type="text"
-                              aria-label="New Routine Title"
-                              className="text-input"
-                              style={{ minHeight: 34, padding: "5px 10px", fontSize: 14 }}
-                              value={routineRenameDraft}
-                              onChange={(e) => setRoutineRenameDraft(e.target.value)}
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-primary"
-                              onClick={() => void handleRenameHevyRoutine(r.id)}
-                            >
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => setRenamingRoutineId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              gap: 8,
-                              marginTop: 10
-                            }}
-                          >
-                            <div style={{ fontSize: 16.5, fontWeight: 750 }}>{r.title}</div>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost"
-                              onClick={() => {
-                                setRenamingRoutineId(r.id);
-                                setRoutineRenameDraft(r.title);
-                              }}
-                            >
-                              Rename
-                            </button>
-                          </div>
-                        )}
-
-                        {r.updatedAt && (
-                          <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                            Updated {new Date(r.updatedAt).toLocaleDateString()}
-                          </div>
-                        )}
-                      </div>
-
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          onClick={() => openSyncReviewModal("append", r.id)}
-                        >
-                          + Append Active Routine
-                        </button>
-                        {!protectedSlot && (
+                    <div key={r.id} className="exercise-row">
+                      {renamingRoutineId === r.id ? (
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <input
+                            type="text"
+                            className="input-box"
+                            style={{ height: 38 }}
+                            value={routineNameDraft}
+                            onChange={(e) => setRoutineNameDraft(e.target.value)}
+                          />
                           <button
                             type="button"
-                            className="btn btn-sm"
-                            onClick={() => openSyncReviewModal("replace", r.id)}
+                            className="pill-chip primary"
+                            onClick={() => void handleRenameRoutine(r.id)}
                           >
-                            Replace Slot
+                            Save
                           </button>
-                        )}
-                      </div>
+                          <button
+                            type="button"
+                            className="circle-btn"
+                            onClick={() => setRenamingRoutineId(null)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="exercise-main">
+                          <div className="ex-icon-tile">
+                            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <rect x="3" y="4" width="18" height="6" rx="1.5" />
+                              <rect x="3" y="14" width="18" height="6" rx="1.5" />
+                            </svg>
+                          </div>
+                          <div className="ex-body">
+                            <div className="ex-name">{r.title}</div>
+                            <div className="ex-meta tnum">
+                              <span>
+                                {r.exerciseCount} exercises · {r.totalSets ?? 0}/
+                                {HEVY_MAX_SETS_PER_ROUTINE} sets
+                              </span>
+                              {folder && <span className="mini-badge">{folder}</span>}
+                              {locked && <span className="mini-badge adapted">Protected</span>}
+                            </div>
+                          </div>
+
+                          <div style={{ display: "flex", gap: 6 }}>
+                            {plan && (
+                              <button
+                                type="button"
+                                className="pill-chip active"
+                                title="Add current workout exercises"
+                                onClick={() => {
+                                  setSyncMode("append");
+                                  setTargetRoutineId(r.id);
+                                  setShowSaveModal(true);
+                                }}
+                              >
+                                + Add
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="circle-btn"
+                              aria-label={`Rename ${r.title}`}
+                              onClick={() => {
+                                setRenamingRoutineId(r.id);
+                                setRoutineNameDraft(r.title);
+                              }}
+                            >
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
-            ) : (
-              <div className="sub-box" style={{ marginTop: 16 }}>
-                <div style={{ fontSize: 13.5, color: "var(--text-secondary)" }}>
-                  {isConnected
-                    ? "No routines found in your Hevy account yet. Build or import a workout on the Build tab!"
-                    : "Sign in with Hevy to view, rename, and append into your live routines."}
-                </div>
-              </div>
             )}
           </section>
-        </div>
-      )}
+        )}
 
-      {/* ================================================================= */}
-      {/* TAB 3: GYMS (Add / Rename Gym · Live Camera Scan · Equipment)     */}
-      {/* ================================================================= */}
-      {activeTab === "gyms" && (
-        <div className="page-section">
-          {/* Gym Roster + Quick Add ("Office Gym", "Regular Gym", "Temp Hotel Gym") */}
-          <section className="surface-card">
-            <h1 className="section-title">My Gyms</h1>
-            <p className="section-sub">
-              Save separate equipment profiles for your <strong>Regular Gym</strong>,{" "}
-              <strong>Office Gym</strong>, or <strong>Temp Hotel Gym</strong>. Switching gyms
-              instantly adapts weights and swaps missing equipment.
-            </p>
-
-            <div className="gym-pills-row">
-              {gyms.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  className={`gym-chip ${activeGym.id === g.id ? "active" : ""}`}
-                  onClick={() => void handleSelectGym(g.id)}
-                >
-                  {g.name}
-                </button>
-              ))}
-            </div>
-
-            <div className="sub-box" style={{ marginTop: 14 }}>
-              <div style={{ fontSize: 13, fontWeight: 650 }}>
-                Add a New Gym (or quick-create a preset)
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {QUICK_GYM_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.label}
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => void handleCreateNamedGym(tpl.label, tpl.basePresetId)}
-                  >
-                    + {tpl.label}
-                  </button>
-                ))}
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                <input
-                  type="text"
-                  aria-label="New Gym Name"
-                  className="text-input"
-                  style={{ minHeight: 38, fontSize: 13.5 }}
-                  placeholder="Custom gym name (e.g. Building B Office Gym, Hilton Austin)…"
-                  value={newGymNameInput}
-                  onChange={(e) => setNewGymNameInput(e.target.value)}
-                />
-                <select
-                  aria-label="Starting Equipment Template"
-                  className="select-control"
-                  value={newGymTemplateId}
-                  onChange={(e) => setNewGymTemplateId(e.target.value)}
-                >
-                  <option value="hotel-50lb-10stack">Compact / Office / Hotel (DBs ≤ 50 lb)</option>
-                  <option value="commercial-full">Full Commercial Gym</option>
-                  <option value="commercial-no-ez-10stack">Neighborhood Gym (10-lb Stacks)</option>
-                  <option value="garage-rack">Home / Garage Barbell Rack</option>
-                </select>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void handleCreateNamedGym()}
-                >
-                  Add Gym
-                </button>
-              </div>
-            </div>
-          </section>
-
-          {/* Missing-Equipment Checklist & Weight Caps for Active Gym */}
-          <section className="surface-card">
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 8
-              }}
-            >
+        {/* =============================================================== */}
+        {/* TAB 3: GYM (Visual Equipment Tiles — Zero Duplicate Spam)       */}
+        {/* =============================================================== */}
+        {activeTab === "gym" && (
+          <section className="card">
+            <div className="workout-title-row">
               {isRenamingGym ? (
-                <form
-                  onSubmit={(e) => void handleRenameActiveGym(e)}
-                  style={{ display: "flex", gap: 6, flex: 1, flexWrap: "wrap" }}
-                >
+                <div style={{ display: "flex", gap: 6, flex: 1 }}>
                   <input
                     type="text"
-                    aria-label="Rename Active Gym"
-                    className="text-input"
-                    style={{ minHeight: 36, fontSize: 15, fontWeight: 700 }}
-                    value={gymRenameDraft}
-                    onChange={(e) => setGymRenameDraft(e.target.value)}
+                    className="input-box"
+                    style={{ height: 38 }}
+                    value={gymNameDraft}
+                    onChange={(e) => setGymNameDraft(e.target.value)}
                   />
-                  <button type="submit" className="btn btn-sm btn-primary">
+                  <button
+                    type="button"
+                    className="pill-chip primary"
+                    onClick={() => {
+                      const clean = gymNameDraft.trim();
+                      setIsRenamingGym(false);
+                      if (clean) void saveGymUpdate({ ...activeGym, name: clean.slice(0, 48) });
+                    }}
+                  >
                     Save
                   </button>
                   <button
                     type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      setIsRenamingGym(false);
-                      setGymRenameDraft(activeGym.name);
-                    }}
+                    className="circle-btn"
+                    onClick={() => setIsRenamingGym(false)}
                   >
-                    Cancel
+                    ×
                   </button>
-                </form>
+                </div>
               ) : (
                 <>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <h2 className="section-title">{activeGym.name}</h2>
-                    {(() => {
-                      const missingCount = HARDWARE_LABELS.filter(
-                        (hw) => !activeGym.specificHardware[hw.key]
-                      ).length;
-                      return missingCount > 0 ? (
-                        <span className="tag-pill tag-warn">
-                          {missingCount} missing · auto-swapped in Reels
-                        </span>
-                      ) : (
-                        <span className="tag-pill tag-ok">All 14 stations available</span>
-                      );
-                    })()}
-                  </div>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <h1 style={{ fontSize: 20, fontWeight: 750 }}>{activeGym.name}</h1>
+                  <div style={{ display: "flex", gap: 6 }}>
                     <button
                       type="button"
-                      className="btn btn-sm"
+                      className="circle-btn"
+                      aria-label="Rename gym"
                       onClick={() => {
-                        setGymRenameDraft(activeGym.name);
+                        setGymNameDraft(activeGym.name);
                         setIsRenamingGym(true);
                       }}
                     >
-                      Rename
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                      </svg>
                     </button>
                     {gyms.length > 1 && (
                       <button
                         type="button"
-                        className="btn btn-sm btn-danger"
+                        className="circle-btn"
+                        aria-label="Delete gym"
                         onClick={() => void handleDeleteActiveGym()}
                       >
-                        Delete
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14" />
+                        </svg>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => {
-                        setActiveTab("import");
-                        setBuildMode("gym_plan");
-                        void handleGenerateGymPlan(activeGym, planFocus, planDuration);
-                      }}
-                    >
-                      Prepare a Routine for {activeGym.name.split("(")[0]!.trim()} →
-                    </button>
                   </div>
                 </>
               )}
             </div>
 
-            <p className="section-sub" style={{ marginTop: 8 }}>
-              Uncheck any equipment missing at this gym. Whenever you import a YouTube video or
-              Instagram Reel, movements requiring missing stations automatically adapt to your
-              available equipment.
-            </p>
+            {/* Gym Switcher Pills */}
+            <div className="filter-pills" style={{ marginTop: 6 }}>
+              {gyms.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  className={`pill-chip ${g.id === activeGym.id ? "active" : ""}`}
+                  onClick={() => {
+                    setActiveGymId(g.id);
+                    persistGymsLocally(gyms, g.id);
+                    void recompileForGym(extract, g, slotOverrides, customExTitles);
+                  }}
+                >
+                  {g.name}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="circle-btn"
+                aria-label="Add gym"
+                onClick={() => setShowAddGym((v) => !v)}
+              >
+                +
+              </button>
+            </div>
 
-            {(() => {
-              const missingList = HARDWARE_LABELS.filter(
-                (hw) => !activeGym.specificHardware[hw.key]
-              );
-              if (missingList.length === 0) return null;
-              return (
-                <div className="sub-box" style={{ marginTop: 12 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--status-warn)" }}>
-                    Marked missing at {activeGym.name.split("(")[0]!.trim()} (will auto-adapt):
-                  </div>
-                  <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                    {missingList.map((m) => m.label).join(" · ")}
-                  </div>
+            {showAddGym && (
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: 12,
+                  borderRadius: 14,
+                  background: "var(--bg-tile)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8
+                }}
+              >
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="pill-chip"
+                    onClick={() => void handleAddOrSelectGym("Office Gym", "hotel-50lb-10stack")}
+                  >
+                    + Office
+                  </button>
+                  <button
+                    type="button"
+                    className="pill-chip"
+                    onClick={() => void handleAddOrSelectGym("Hotel Gym", "hotel-50lb-10stack")}
+                  >
+                    + Hotel
+                  </button>
+                  <button
+                    type="button"
+                    className="pill-chip"
+                    onClick={() => void handleAddOrSelectGym("Home Gym", "garage-rack")}
+                  >
+                    + Home
+                  </button>
                 </div>
-              );
-            })()}
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    type="text"
+                    className="input-box"
+                    style={{ height: 38 }}
+                    placeholder="Gym name"
+                    value={newGymName}
+                    onChange={(e) => setNewGymName(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="pill-chip primary"
+                    onClick={() => void handleAddOrSelectGym(newGymName)}
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+            )}
 
+            {/* Compact Dumbbell Cap & Stack Step Pills */}
+            <div className="filter-pills" style={{ marginTop: 14 }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)" }}>
+                MAX DB
+              </span>
+              {[50, 60, 75, 80, 100, 120].map((cap) => (
+                <button
+                  key={cap}
+                  type="button"
+                  className={`pill-chip tnum ${activeGym.increments.dumbbellMax === cap ? "active" : ""}`}
+                  style={{ height: 30, padding: "0 10px" }}
+                  onClick={() =>
+                    void saveGymUpdate({
+                      ...activeGym,
+                      increments: { ...activeGym.increments, dumbbellMax: cap }
+                    })
+                  }
+                >
+                  {cap}
+                </button>
+              ))}
+            </div>
+
+            <div className="filter-pills" style={{ marginTop: 8 }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)" }}>
+                CABLE STEP
+              </span>
+              {[5, 10, 15].map((step) => (
+                <button
+                  key={step}
+                  type="button"
+                  className={`pill-chip tnum ${activeGym.increments.cableStackStep === step ? "active" : ""}`}
+                  style={{ height: 30, padding: "0 10px" }}
+                  onClick={() =>
+                    void saveGymUpdate({
+                      ...activeGym,
+                      increments: { ...activeGym.increments, cableStackStep: step }
+                    })
+                  }
+                >
+                  {step} {activeGym.unitSystem}
+                </button>
+              ))}
+            </div>
+
+            {/* Visual Equipment Grid */}
             <div
               style={{
+                fontSize: 12,
                 fontWeight: 700,
-                fontSize: 13,
-                marginTop: 16,
-                color: "var(--text-secondary)"
+                color: "var(--text-muted)",
+                marginTop: 16
               }}
             >
-              Equipment Checklist (uncheck what is missing)
+              EQUIPMENT
             </div>
-            <div className="checkbox-grid">
-              {HARDWARE_LABELS.map((hw) => {
-                const available = activeGym.specificHardware[hw.key];
+            <div className="equip-grid">
+              {EQUIPMENT_ITEMS.map((item) => {
+                const on = activeGym.specificHardware[item.key];
                 return (
-                  <label
-                    key={hw.key}
-                    className={`checkbox-item ${!available ? "is-missing" : ""}`}
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={`equip-tile ${!on ? "missing" : ""}`}
+                    onClick={() =>
+                      void saveGymUpdate({
+                        ...activeGym,
+                        specificHardware: {
+                          ...activeGym.specificHardware,
+                          [item.key]: !on
+                        }
+                      })
+                    }
                   >
-                    <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <input
-                        type="checkbox"
-                        checked={available}
-                        onChange={() => void handleToggleHardwareBit(hw.key)}
-                      />
-                      <span>{hw.label}</span>
-                    </span>
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 700,
-                        color: available ? "var(--text-muted)" : "var(--status-warn)"
-                      }}
-                    >
-                      {available ? "Available" : "Missing"}
-                    </span>
-                  </label>
+                    <ExerciseTileIcon name={item.label} />
+                    <span style={{ fontSize: 13.5, fontWeight: 650 }}>{item.label}</span>
+                    <span className="equip-check">{on ? "✓" : "✕"}</span>
+                  </button>
                 );
               })}
             </div>
-
-            <div className="two-col" style={{ marginTop: 16, gap: 10 }}>
-              <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                Max Dumbbell ({activeGym.unitSystem})
-                <input
-                  type="number"
-                  className="text-input tnum"
-                  style={{ width: "100%", marginTop: 5 }}
-                  value={activeGym.increments.dumbbellMax}
-                  onChange={(e) =>
-                    void handleUpdateIncrement("dumbbellMax", Number(e.target.value || 50))
-                  }
-                />
-              </label>
-              <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                Cable Stack Pin Step ({activeGym.unitSystem})
-                <select
-                  className="text-input tnum"
-                  style={{ width: "100%", marginTop: 5 }}
-                  value={activeGym.increments.cableStackStep}
-                  onChange={(e) =>
-                    void handleUpdateIncrement("cableStackStep", Number(e.target.value))
-                  }
-                >
-                  <option value={5}>5 {activeGym.unitSystem}</option>
-                  <option value={10}>10 {activeGym.unitSystem} (Standard Stack)</option>
-                  <option value={15}>15 {activeGym.unitSystem} (Heavy Stack)</option>
-                </select>
-              </label>
-            </div>
-
-            <label className="checkbox-item" style={{ marginTop: 10 }}>
-              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={activeGym.increments.cableHasAddOnMicroWeight}
-                  onChange={(e) =>
-                    void handleUpdateIncrement("cableHasAddOnMicroWeight", e.target.checked)
-                  }
-                />
-                <span>5-{activeGym.unitSystem} add-on micro-weight available on cable stacks</span>
-              </span>
-            </label>
           </section>
-        </div>
-      )}
+        )}
+      </main>
 
-      {/* ================================================================= */}
-      {/* TAB 4: ACTIVITY (Progression Receipts & Undo History)             */}
-      {/* ================================================================= */}
-      {activeTab === "activity" && (
-        <div className="page-section">
-          <div className="two-col">
-            <section className="surface-card">
-              <span className="tag-pill tag-brand">Post-Workout Progression</span>
-              <h1 className="section-title" style={{ marginTop: 8 }}>
-                Progression Receipts
-              </h1>
-              <p className="section-sub">
-                When you log a workout in Hevy, ReelToRack bridges 10-lb stack jumps with rep
-                milestones and paces chained complexes by your bottleneck lift.
-              </p>
-
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={statusNotice?.kind === "loading"}
-                  onClick={() => void handleSimulateWebhook("bridge_milestone")}
-                >
-                  Test +1 Rep Stack Milestone
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  disabled={statusNotice?.kind === "loading"}
-                  onClick={() => void handleSimulateWebhook("clear_bridge_level_up")}
-                >
-                  Test Pin Level-Up &amp; 3× Complex
-                </button>
-              </div>
-
-              <div className="exercise-list">
-                {(sessionState?.webhookReceipts?.length ?? 0) === 0 ? (
-                  <div className="sub-box">
-                    <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                      No completed workout webhooks yet. Complete a routine in Hevy or run a test
-                      progression above.
-                    </div>
-                  </div>
-                ) : (
-                  sessionState?.webhookReceipts.map((r) => (
-                    <div key={r.workoutId} className="exercise-card">
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                        <span className="tag-pill tag-ok">Routine Updated</span>
-                        <span className="tag-pill tag-neutral tnum">
-                          Volume: {r.totalMechanicalTonnageKg} kg
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 13.5, display: "flex", flexDirection: "column", gap: 4 }}>
-                        {r.changesSummary.map((line, i) => (
-                          <div key={i}>• {cleanDisplayArrows(line)}</div>
-                        ))}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
-
-            <section className="surface-card">
-              <span className="tag-pill tag-neutral">Backups</span>
-              <h2 className="section-title" style={{ marginTop: 8 }}>
-                Undo History
-              </h2>
-              <p className="section-sub">
-                Every routine rename, append, slot replacement, and progression update saves a
-                snapshot first so you can restore the previous state in one tap.
-              </p>
-
-              <div className="exercise-list">
-                {mergedSnapshots.length === 0 ? (
-                  <div className="sub-box">
-                    <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                      Backups appear here automatically whenever you rename, append, or update a
-                      routine.
-                    </div>
-                  </div>
-                ) : (
-                  mergedSnapshots.map((snap) => (
-                    <div key={snap.snapshotId} className="exercise-card">
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
-                        <div>
-                          <span className="tag-pill tag-neutral">{snap.reason.replace(/_/g, " ")}</span>
-                          <div style={{ fontSize: 13.5, fontWeight: 600, marginTop: 7 }}>
-                            {cleanDisplayArrows(snap.summary)}
-                          </div>
-                          <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
-                            {new Date(snap.createdAtIso).toLocaleString()}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={statusNotice?.kind === "loading"}
-                          onClick={() => void handleUndoSnapshot(snap)}
-                        >
-                          Restore
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
-          </div>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* SAVE TO HEVY MODAL (Folder Picker + Routine Rename + "All" Guard) */}
-      {/* ================================================================= */}
-      {showSyncModal && (
-        <div
-          className="modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowSyncModal(false);
-          }}
-        >
-          <div className="modal-sheet" role="dialog" aria-modal="true" aria-label="Save to Hevy">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h2 style={{ fontSize: 18, fontWeight: 750 }}>Save to Hevy</h2>
-              <button
-                type="button"
-                className="icon-close"
-                aria-label="Close save dialog"
-                onClick={() => setShowSyncModal(false)}
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="mode-grid">
-              <button
-                type="button"
-                className={`mode-option ${syncModeChoice === "create" ? "active" : ""}`}
-                onClick={() => setSyncModeChoice("create")}
-              >
-                <div style={{ fontSize: 13.5, fontWeight: 700 }}>New Routine</div>
-                <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                  1 session ({existingRoutines.length}/{HEVY_FREE_TIER_ROUTINE_LIMIT} Free cap)
-                </div>
-              </button>
-              <button
-                type="button"
-                className={`mode-option ${syncModeChoice === "append" ? "active" : ""}`}
-                disabled={existingRoutines.length === 0}
-                onClick={() => {
-                  setSyncModeChoice("append");
-                  if (!syncTargetRoutineId && existingRoutines[0]) {
-                    const safe =
-                      existingRoutines.find((r) => !isProtectedMegaRoutine(r)) ??
-                      existingRoutines[0];
-                    setSyncTargetRoutineId(safe.id);
-                  }
-                }}
-              >
-                <div style={{ fontSize: 13.5, fontWeight: 700 }}>Append Moves</div>
-                <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                  Keeps previous exercises
-                </div>
-              </button>
-              <button
-                type="button"
-                className={`mode-option ${syncModeChoice === "replace" ? "active" : ""}`}
-                disabled={existingRoutines.filter((r) => !isProtectedMegaRoutine(r)).length === 0}
-                onClick={() => {
-                  setSyncModeChoice("replace");
-                  const nonProtected = existingRoutines.find((r) => !isProtectedMegaRoutine(r));
-                  if (nonProtected) setSyncTargetRoutineId(nonProtected.id);
-                }}
-              >
-                <div style={{ fontSize: 13.5, fontWeight: 700 }}>Replace Slot</div>
-                <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                  Saves 1-Tap Undo backup
-                </div>
-              </button>
-            </div>
-
-            {syncModeChoice === "create" ? (
-              <>
-                <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                  Routine Name
-                  <input
-                    type="text"
-                    className="text-input"
-                    style={{ width: "100%", marginTop: 5 }}
-                    value={customRoutineTitle}
-                    onChange={(e) => setCustomRoutineTitle(e.target.value)}
-                  />
-                </label>
-
-                <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                  Destination Folder in Hevy
-                  <select
-                    className="text-input"
-                    style={{ width: "100%", marginTop: 5 }}
-                    value={folderSelection}
-                    onChange={(e) => setFolderSelection(e.target.value)}
-                  >
-                    <option value="none">My Routines (No Folder)</option>
-                    {existingFolders.map((f) => (
-                      <option key={f.id} value={String(f.id)}>
-                        Folder: {f.title}
-                      </option>
-                    ))}
-                    <option value="new">+ Create New Folder…</option>
-                  </select>
-                </label>
-
-                {folderSelection === "new" && (
-                  <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                    New Folder Name
-                    <input
-                      type="text"
-                      className="text-input"
-                      style={{ width: "100%", marginTop: 5 }}
-                      value={newFolderNameInput}
-                      onChange={(e) => setNewFolderNameInput(e.target.value)}
-                    />
-                  </label>
-                )}
-              </>
-            ) : (
-              <>
-                <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                  {syncModeChoice === "append"
-                    ? "Target Routine (all existing exercises stay intact)"
-                    : "Routine Slot to Replace (Undo backup saved first)"}
-                  <select
-                    className="text-input"
-                    style={{ width: "100%", marginTop: 5 }}
-                    value={syncTargetRoutineId}
-                    onChange={(e) => setSyncTargetRoutineId(e.target.value)}
-                  >
-                    {existingRoutines.map((r) => {
-                      const locked = syncModeChoice === "replace" && isProtectedMegaRoutine(r);
-                      return (
-                        <option key={r.id} value={r.id} disabled={locked}>
-                          {r.title} ({r.exerciseCount} exercises · {r.totalSets ?? 0}/
-                          {HEVY_MAX_SETS_PER_ROUTINE} sets)
-                          {locked ? " — Protected" : ""}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </label>
-
-                {syncModeChoice === "replace" && (
-                  <label style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-                    New Routine Name
-                    <input
-                      type="text"
-                      className="text-input"
-                      style={{ width: "100%", marginTop: 5 }}
-                      value={customRoutineTitle}
-                      onChange={(e) => setCustomRoutineTitle(e.target.value)}
-                    />
-                  </label>
-                )}
-              </>
-            )}
-
-            <div className="sub-box" style={{ marginTop: 0 }}>
-              <div style={{ fontSize: 13, display: "flex", justifyContent: "space-between" }}>
-                <span style={{ color: "var(--text-secondary)" }}>Exercises to sync</span>
-                <strong className="tnum">
-                  {plan.slots.length} ({compiledTotalSets} sets)
-                </strong>
-              </div>
-              <div style={{ fontSize: 13, display: "flex", justifyContent: "space-between" }}>
-                <span style={{ color: "var(--text-secondary)" }}>New Custom Exercises</span>
-                <strong className="tnum">
-                  {plan.newCustomMintCount} ({plan.existingCustomCount}/
-                  {HEVY_FREE_TIER_CUSTOM_EXERCISE_LIMIT} Free cap used)
-                </strong>
-              </div>
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-              <button type="button" className="btn" onClick={() => setShowSyncModal(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => void executeSyncToHevy()}
-              >
-                {syncModeChoice === "append"
-                  ? "Confirm & Append →"
-                  : syncModeChoice === "replace"
-                    ? "Backup & Replace →"
-                    : "Save Routine in Hevy →"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* API QUOTA & OPTIONAL BYOK GEMINI KEY MODAL                        */}
-      {/* ================================================================= */}
-      {showByokModal && (
-        <div
-          className="modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowByokModal(false);
-          }}
-        >
-          <div
-            className="modal-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-label="API Quota and Gemini Key"
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h2 style={{ fontSize: 18, fontWeight: 750 }}>Video Quota &amp; API Key</h2>
-              <button
-                type="button"
-                className="icon-close"
-                aria-label="Close API settings"
-                onClick={() => setShowByokModal(false)}
-              >
-                ×
-              </button>
-            </div>
-            <p style={{ fontSize: 13.5, color: "var(--text-secondary)" }}>
-              Cached URLs, gym-planned workouts, and equipment swaps use <strong>0 credits</strong>.
-              Add an optional Google AI Studio key below for unlimited personal video extractions
-              (stored only in your browser&apos;s <code>sessionStorage</code>).
-            </p>
-            <input
-              type="password"
-              aria-label="Google AI Studio Gemini API Key"
-              className="text-input"
-              placeholder="Paste Google AI Studio key (optional)…"
-              value={byokKey}
-              onChange={(e) => {
-                setByokKey(e.target.value);
-                window.sessionStorage.setItem(BYOK_STORAGE_KEY, e.target.value.trim());
-              }}
-            />
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              {byokKey && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setByokKey("");
-                    window.sessionStorage.removeItem(BYOK_STORAGE_KEY);
-                  }}
-                >
-                  Clear Key
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setShowByokModal(false)}
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ================================================================= */}
-      {/* MOBILE FIXED BOTTOM NAVIGATION BAR (<= 760px)                     */}
-      {/* ================================================================= */}
-      <nav className="mobile-bottom-nav" aria-label="Mobile Primary">
+      {/* Mobile 3-Tab Bottom Navigation */}
+      <nav className="mobile-nav" aria-label="Bottom">
         <button
           type="button"
-          className={`mobile-tab ${activeTab === "import" ? "active" : ""}`}
-          onClick={() => setActiveTab("import")}
+          className={`mobile-nav-btn ${activeTab === "workout" ? "active" : ""}`}
+          onClick={() => setActiveTab("workout")}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 8v8M8 12h8" />
           </svg>
-          <span>Build</span>
+          <span>Workout</span>
         </button>
         <button
           type="button"
-          className={`mobile-tab ${activeTab === "routines" ? "active" : ""}`}
+          className={`mobile-nav-btn ${activeTab === "routines" ? "active" : ""}`}
           onClick={() => setActiveTab("routines")}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <rect x="3" y="4" width="18" height="5" rx="1" />
-            <rect x="3" y="13" width="18" height="7" rx="1" />
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <rect x="3" y="4" width="18" height="6" rx="1.5" />
+            <rect x="3" y="14" width="18" height="6" rx="1.5" />
           </svg>
           <span>Routines</span>
         </button>
         <button
           type="button"
-          className={`mobile-tab ${activeTab === "gyms" ? "active" : ""}`}
-          onClick={() => setActiveTab("gyms")}
+          className={`mobile-nav-btn ${activeTab === "gym" ? "active" : ""}`}
+          onClick={() => setActiveTab("gym")}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11" />
           </svg>
-          <span>Gyms</span>
-        </button>
-        <button
-          type="button"
-          className={`mobile-tab ${activeTab === "activity" ? "active" : ""}`}
-          onClick={() => setActiveTab("activity")}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-          </svg>
-          <span>Activity</span>
+          <span>Gym</span>
         </button>
       </nav>
+
+      {/* Minimal Save to Hevy Sheet */}
+      {showSaveModal && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowSaveModal(false);
+          }}
+        >
+          <div className="modal-sheet" role="dialog" aria-modal="true">
+            <div className="workout-title-row" style={{ marginBottom: 0 }}>
+              <h2 style={{ fontSize: 18, fontWeight: 750 }}>Save to Hevy</h2>
+              <button
+                type="button"
+                className="circle-btn"
+                onClick={() => setShowSaveModal(false)}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="filter-pills" style={{ marginTop: 0 }}>
+              {(
+                [
+                  ["create", "New Routine"],
+                  ["append", "Add to Existing"],
+                  ["replace", "Replace"]
+                ] as const
+              ).map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`pill-chip ${syncMode === m ? "active" : ""}`}
+                  onClick={() => setSyncMode(m)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {syncMode === "create" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div className="filter-pills" style={{ marginTop: 0 }}>
+                  <button
+                    type="button"
+                    className={`pill-chip ${folderMode === "none" ? "active" : ""}`}
+                    onClick={() => setFolderMode("none")}
+                  >
+                    My Routines
+                  </button>
+                  {folders.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      className={`pill-chip ${folderMode === "existing" && selectedFolderId === f.id ? "active" : ""}`}
+                      onClick={() => {
+                        setFolderMode("existing");
+                        setSelectedFolderId(f.id);
+                      }}
+                    >
+                      {f.title}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className={`pill-chip ${folderMode === "new" ? "active" : ""}`}
+                    onClick={() => setFolderMode("new")}
+                  >
+                    + Folder
+                  </button>
+                </div>
+                {folderMode === "new" && (
+                  <input
+                    type="text"
+                    className="input-box"
+                    style={{ height: 40 }}
+                    placeholder="Folder name"
+                    value={newFolderTitle}
+                    onChange={(e) => setNewFolderTitle(e.target.value)}
+                  />
+                )}
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 200, overflowY: "auto" }}>
+                {routines.map((r) => {
+                  const locked = syncMode === "replace" && isProtectedRoutine(r);
+                  const chosen = targetRoutineId === r.id;
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      disabled={locked}
+                      className={`equip-tile ${chosen ? "selected" : ""}`}
+                      style={{
+                        borderColor: chosen ? "var(--accent)" : undefined,
+                        opacity: locked ? 0.45 : 1
+                      }}
+                      onClick={() => setTargetRoutineId(r.id)}
+                    >
+                      <span style={{ fontWeight: 650, fontSize: 14 }}>{r.title}</span>
+                      <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--text-secondary)" }}>
+                        {locked ? "Protected" : `${r.exerciseCount} exercises`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="primary-pill-btn"
+              onClick={() => void handleSaveToHevy()}
+            >
+              Confirm &amp; Save
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Minimal Gemini Key Sheet */}
+      {showKeyModal && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowKeyModal(false);
+          }}
+        >
+          <div className="modal-sheet" role="dialog" aria-modal="true">
+            <div className="workout-title-row" style={{ marginBottom: 0 }}>
+              <h2 style={{ fontSize: 18, fontWeight: 750 }}>Gemini API Key</h2>
+              <button
+                type="button"
+                className="circle-btn"
+                onClick={() => setShowKeyModal(false)}
+              >
+                ×
+              </button>
+            </div>
+            <input
+              type="password"
+              className="input-box"
+              placeholder="AIzaSy..."
+              value={byokKey}
+              onChange={(e) => setByokKey(e.target.value)}
+            />
+            <button
+              type="button"
+              className="primary-pill-btn"
+              onClick={() => {
+                if (byokKey.trim()) {
+                  window.sessionStorage.setItem(BYOK_STORAGE_KEY, byokKey.trim());
+                } else {
+                  window.sessionStorage.removeItem(BYOK_STORAGE_KEY);
+                }
+                setShowKeyModal(false);
+              }}
+            >
+              Save
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -43,13 +43,35 @@ export async function GET() {
     title: f.title
   }));
 
+  // Filter out legacy demo/camera-scanned placeholder gyms and deduplicate by normalized name
+  const seenNames = new Set<string>();
+  const cleanSavedGyms = savedGyms.filter((g) => {
+    const norm = g.name.trim().toLowerCase();
+    if (
+      g.id === "scanned-marriott-hotel" ||
+      norm.includes("camera scanned gym") ||
+      norm.includes("marriott courtyard")
+    ) {
+      return false;
+    }
+    if (seenNames.has(norm)) return false;
+    seenNames.add(norm);
+    return true;
+  });
+
+  const defaultMyGym = {
+    ...GYM_PRESETS[0]!,
+    id: "my-gym-default",
+    name: "My Gym"
+  };
+
   return NextResponse.json({
     connected: Boolean(resolved),
     authMode: resolved
       ? resolved.tokenRecord
         ? "hevy_oauth"
         : "dev_api_key"
-      : "sandbox_demo",
+      : "unauthenticated",
     hevyUserId: resolved?.hevyUserId ?? null,
     username: resolved?.tokenRecord?.username ?? session?.username ?? null,
     profilePic: resolved?.tokenRecord?.profilePic ?? null,
@@ -63,7 +85,7 @@ export async function GET() {
       remainingGlobalCalls: Math.max(0, limits.maxDailyServerCalls - usage.globalServerCalls),
       remainingUserCalls: Math.max(0, limits.maxDailyUserCalls - usage.userServerCalls)
     },
-    gyms: [...GYM_PRESETS, ...savedGyms],
+    gyms: cleanSavedGyms.length > 0 ? cleanSavedGyms : [defaultMyGym],
     existingHevyRoutines,
     existingHevyFolders,
     managedRoutines,

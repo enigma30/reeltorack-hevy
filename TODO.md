@@ -106,3 +106,20 @@
   - **Verified:** `GET /api/health` (`hevyOauthConfigured: true`) and `GET /api/hevy/oauth/start` (`307 -> https://hevy.com/oauth/authorize`) verified on live `.run.app` domain.
 - [x] **`T-022` Add Production Redirect/Webhook URLs in Hevy Portal & Verify Live Routine Sync CUJs**
   - **Verified:** Production OAuth callback (`/api/hevy/oauth/callback`), custom exercise minting (`BB DL -> H.Clean -> OHP`, `Katana Cable Tricep Extension`), native matching (`Kettlebell Around the World`), and live routine `Append` / `Replace` / `1-Tap Undo` verified end-to-end on Cloud Run (`31/31` automated tests passing).
+
+---
+
+## Phase 7 — Future Iterations (v2 Backlog — Deferred from Minimal v1 UI)
+
+> **v1 Product Focus:** Keep the live web/PWA and mobile apps minimal, icon-driven, free of sample/fake data, and focused strictly on **(1) Import or Generate Workout → Save to Hevy** and **(2) My Gym Equipment & Live Hevy Routines**. The capabilities below are parked for future iterations:
+
+- [ ] **`T-023` Live Post-Workout Webhook Progression Feed (`Activity` Tab v2)**
+  - Re-introduce an opt-in Activity feed once real `workout.created` Hevy webhook volume is active (displaying 10-lb stack rep-bridge milestones and 1-tap rollback without synthetic simulation buttons).
+- [ ] **`T-024` Multi-Photo (Up to 10 Images) & 30s–2m Video AI Gym Equipment Scanner**
+  - Build a persistent on-device media gallery strip for unfamiliar hotel/office gyms that pre-toggles the equipment grid via Gemini vision, guarded by an `isGymEnvironment` check (never falling back to fake default profiles).
+- [ ] **`T-025` Visual Routine Version-History & Diff Timeline UI**
+  - Expose a visual diff viewer over stored `rtr_snapshots` backups (pre-`PUT` safety snapshots remain active automatically in the backend and via immediate post-save Undo toast).
+- [ ] **`T-026` Chained-Complex Mechanical Tonnage Analytics & Workout Feed Cards**
+  - Track multi-lift complex tonnage over time and optionally attach clean summary graphics via `POST /v1/workouts/{workoutId}/images`.
+- [ ] **`T-027` Muscle Recovery Heatmap & Weekly Set Volume Integration**
+  - Compute per-muscle recovery readiness (`100%` / fatigued) from recent `GET /v1/workouts` history to pre-select fresh target muscle groups in `Generate Workout`.

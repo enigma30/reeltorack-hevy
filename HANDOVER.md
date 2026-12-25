@@ -6,9 +6,9 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-24T11:16:00-08:00`
-- **Active Phase:** **Production Live (`T-000`..`T-022` + Unified 4-Tab PWA & Android App + Mobile Hevy OAuth + Missing-Equipment Checklist)**
-- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00013-sqw`)
+- **Last Updated:** `2026-12-25T12:30:00-08:00`
+- **Active Phase:** **Production Live (`T-000`..`T-022` + Minimal 3-Tab Lyfta-Style UI on PWA & Android + Zero Fake Data)**
+- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00015`)
 - **EAS Project:** `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`)
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
 - **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, optionally set a server `GEMINI_API_KEY` (or use BYOK in the top bar), and run a live mobile Hevy routine sync.
@@ -54,6 +54,11 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-25 12:30 PST` — Session #15 (Minimal 3-Tab Lyfta-Inspired UX, Zero Fake Data & v2 Backlog)
+- Removed all pre-loaded fake sample workouts, fake webhook test buttons, camera scan placeholders, `"150 left"` quota clutter, and multi-sentence explanatory copy across both PWA (`apps/web`) and Android/iOS (`mobile-expo`).
+- Streamlined both apps onto an identical minimal 3-tab icon UI (`Workout · Routines · Gym`) inspired by Lyfta: `Video / Reel` link/file/text import + `Generate` view with compact duration pills, visual anatomical muscle-group SVG tiles, `46x46` exercise icon rows (`Title` + `3 Sets · 8–12 reps`), and a single rounded `Save to Hevy` pill CTA; plus a clean 2-column visual Equipment Icon Grid starting from a single deduplicated `My Gym` profile.
+- Parked deferred v2 features (`T-023`..`T-027`: live webhook Activity feed, multi-photo/video gym scanner, snapshot diff viewer, complex tonnage cards, and muscle recovery percentages) in `TODO.md`.
 
 ### `2026-12-24 11:16 PST` — Session #14 (Unified 4-Tab Android & PWA Parity, In-App Mobile Hevy OAuth & Missing-Equipment Checklist)
 - Unified Android (`mobile-expo/App.tsx`) and Web/PWA (`apps/web/src/components/ReelToRackStudio.tsx`) onto the exact same 4-tab architecture (`Build`, `Routines`, `Gyms`, `Activity`) with matching SVG iconography, neutral Light/Dark palette, and mobile header overflow fixes.
