@@ -134,33 +134,47 @@ function formatWeight(kg: number | null | undefined, unit: "lb" | "kg"): string 
   return unit === "kg" ? `${Math.round(kg * 2) / 2} kg` : `${Math.round(kg * 2.20462262)} lb`;
 }
 
-/** Lyfta-style anatomical muscle highlight avatar SVG */
-function MuscleGroupSvg({ focus }: { focus: GymPlanFocus }) {
-  const hi = "var(--muscle-highlight)";
-  const base = "var(--muscle-base)";
-  const chest = focus === "push" || focus === "upper" || focus === "full_body" ? hi : base;
-  const arms =
-    focus === "push" || focus === "pull" || focus === "upper" || focus === "full_body" ? hi : base;
-  const backShoulders = focus === "pull" || focus === "upper" || focus === "full_body" ? hi : base;
-  const core = focus === "conditioning" || focus === "full_body" ? hi : base;
-  const legs = focus === "lower" || focus === "full_body" ? hi : base;
-
+/** Clean geometric training-split line icons (original ReelToRack Rack aesthetic) */
+function SplitGlyph({ focus }: { focus: GymPlanFocus }) {
+  if (focus === "push") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M12 19V5m0 0-5 5m5-5 5 5M5 21h14" />
+      </svg>
+    );
+  }
+  if (focus === "pull") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M12 5v14m0 0-5-5m5 5 5-5M5 3h14" />
+      </svg>
+    );
+  }
+  if (focus === "lower") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M4 9h16M7 6v6M17 6v6M9 12l-2 8M15 12l2 8" />
+      </svg>
+    );
+  }
+  if (focus === "upper") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <rect x="4" y="4" width="16" height="7" rx="2" />
+        <path d="M8 15h8M10 19h4" />
+      </svg>
+    );
+  }
+  if (focus === "full_body") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11" />
+      </svg>
+    );
+  }
   return (
-    <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-      <circle cx="18" cy="6.5" r="3.2" fill={base} />
-      {/* Shoulders */}
-      <rect x="8.5" y="10.5" width="4" height="4.5" rx="2" fill={backShoulders} />
-      <rect x="23.5" y="10.5" width="4" height="4.5" rx="2" fill={backShoulders} />
-      {/* Chest / Upper Back */}
-      <rect x="13" y="10.5" width="10" height="5.5" rx="2" fill={focus === "pull" ? hi : chest} />
-      {/* Core / Abs */}
-      <rect x="14" y="16.8" width="8" height="6" rx="1.8" fill={core} />
-      {/* Arms */}
-      <rect x="7.5" y="15.5" width="3.5" height="7.5" rx="1.7" fill={arms} />
-      <rect x="25" y="15.5" width="3.5" height="7.5" rx="1.7" fill={arms} />
-      {/* Quads / Hamstrings */}
-      <rect x="13.2" y="23.6" width="4.2" height="9.5" rx="2" fill={legs} />
-      <rect x="18.6" y="23.6" width="4.2" height="9.5" rx="2" fill={legs} />
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M17 3h4v4M7 21H3v-4M21 3l-7 7M3 21l7-7" />
     </svg>
   );
 }
@@ -916,9 +930,12 @@ export function ReelToRackStudio() {
                   onClick={() => setSourceMode("generate")}
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M12 3v4M12 17v4M3 12h4M17 12h4m-2.9-6.1-2.8 2.8M8.7 15.3l-2.8 2.8m0-12.2 2.8 2.8m6.6 6.6 2.8 2.8" />
+                    <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                    <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                    <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                    <rect x="14" y="14" width="7" height="7" rx="1.5" />
                   </svg>
-                  <span>Generate</span>
+                  <span>Build Plan</span>
                 </button>
               </div>
 
@@ -1041,31 +1058,31 @@ export function ReelToRackStudio() {
                     </button>
                   </div>
 
-                  {/* Lyfta-Style Visual Muscle Group Tiles */}
-                  <div className="muscle-grid">
+                  {/* Split Selector Grid */}
+                  <div className="split-grid">
                     {MUSCLE_TILES.map((m) => (
                       <button
                         key={m.id}
                         type="button"
-                        className={`muscle-tile ${focus === m.id ? "selected" : ""}`}
+                        className={`split-card ${focus === m.id ? "selected" : ""}`}
                         onClick={() => setFocus(m.id)}
                       >
-                        <div className="muscle-avatar">
-                          <MuscleGroupSvg focus={m.id} />
+                        <div className="split-icon">
+                          <SplitGlyph focus={m.id} />
                         </div>
-                        <span className="muscle-label">{m.label}</span>
+                        <span className="split-label">{m.label}</span>
                       </button>
                     ))}
                   </div>
 
-                  <div style={{ marginTop: 14 }}>
+                  <div style={{ marginTop: 12 }}>
                     <button
                       type="button"
                       className="primary-pill-btn"
                       disabled={toast?.kind === "loading"}
                       onClick={() => void handleGenerateWorkout()}
                     >
-                      Generate Workout
+                      Build Routine
                     </button>
                   </div>
                 </>
@@ -1097,7 +1114,9 @@ export function ReelToRackStudio() {
                   </button>
                 </div>
 
-                <div className="count-subtitle">{plan.slots.length} Exercises</div>
+                <div className="count-subtitle">
+                  Rack Sheet · {plan.slots.length} Movements
+                </div>
 
                 <div className="exercise-rows">
                   {plan.slots.map((slot) => {
@@ -1112,19 +1131,19 @@ export function ReelToRackStudio() {
 
                     return (
                       <div key={slot.slotIndex} className="exercise-row">
-                        <div className="exercise-main">
-                          <div className="ex-icon-tile">
-                            <ExerciseTileIcon
-                              name={slot.finalDisplayName}
-                              isComplex={slot.complexMultiplier > 1}
-                            />
+                        <div
+                          className="exercise-main"
+                          onClick={() => setExpandedSlotIdx(expanded ? null : slot.slotIndex)}
+                        >
+                          <div className="rack-num">
+                            {String(slot.slotIndex + 1).padStart(2, "0")}
                           </div>
 
                           <div className="ex-body">
                             <div className="ex-name">{cleanArrows(slot.finalDisplayName)}</div>
                             <div className="ex-meta tnum">
                               <span>
-                                {sets.length} {sets.length === 1 ? "Set" : "Sets"} · {reps} reps
+                                {sets.length} × {reps}
                                 {wt ? ` · ${wt}` : ""}
                               </span>
                               {slot.gymSwapApplied && (
@@ -1136,20 +1155,20 @@ export function ReelToRackStudio() {
                             </div>
                           </div>
 
-                          <button
-                            type="button"
-                            className="circle-btn"
-                            aria-label="Exercise options"
-                            onClick={() =>
-                              setExpandedSlotIdx(expanded ? null : slot.slotIndex)
-                            }
+                          <svg
+                            width="15"
+                            height="15"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="var(--text-muted)"
+                            strokeWidth="2"
+                            style={{
+                              transform: expanded ? "rotate(180deg)" : "none",
+                              transition: "transform 0.14s ease"
+                            }}
                           >
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-                              <circle cx="5" cy="12" r="1.8" />
-                              <circle cx="12" cy="12" r="1.8" />
-                              <circle cx="19" cy="12" r="1.8" />
-                            </svg>
-                          </button>
+                            <path d="m6 9 6 6 6-6" />
+                          </svg>
                         </div>
 
                         {expanded && (

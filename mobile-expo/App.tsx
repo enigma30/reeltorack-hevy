@@ -332,26 +332,47 @@ async function writeSecureItem(key: string, value: string | null): Promise<void>
   }
 }
 
-/** Lyfta-style anatomical muscle highlight SVG */
-function MuscleGroupSvg({ focus, hi, base }: { focus: PlanFocus; hi: string; base: string }) {
-  const chest = focus === "push" || focus === "upper" || focus === "full_body" ? hi : base;
-  const arms =
-    focus === "push" || focus === "pull" || focus === "upper" || focus === "full_body" ? hi : base;
-  const shoulders = focus === "pull" || focus === "upper" || focus === "full_body" ? hi : base;
-  const core = focus === "conditioning" || focus === "full_body" ? hi : base;
-  const legs = focus === "lower" || focus === "full_body" ? hi : base;
-
+/** Clean geometric training-split line icons (original ReelToRack Rack aesthetic) */
+function SplitGlyph({ focus, color }: { focus: PlanFocus; color: string }) {
+  if (focus === "push") {
+    return (
+      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2}>
+        <Path d="M12 19V5m0 0-5 5m5-5 5 5M5 21h14" />
+      </Svg>
+    );
+  }
+  if (focus === "pull") {
+    return (
+      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2}>
+        <Path d="M12 5v14m0 0-5-5m5 5 5-5M5 3h14" />
+      </Svg>
+    );
+  }
+  if (focus === "lower") {
+    return (
+      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2}>
+        <Path d="M4 9h16M7 6v6M17 6v6M9 12l-2 8M15 12l2 8" />
+      </Svg>
+    );
+  }
+  if (focus === "upper") {
+    return (
+      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2}>
+        <Rect x={4} y={4} width={16} height={7} rx={2} />
+        <Path d="M8 15h8M10 19h4" />
+      </Svg>
+    );
+  }
+  if (focus === "full_body") {
+    return (
+      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2}>
+        <Path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11" />
+      </Svg>
+    );
+  }
   return (
-    <Svg width={32} height={32} viewBox="0 0 36 36" fill="none">
-      <Circle cx={18} cy={6.5} r={3.2} fill={base} />
-      <Rect x={8.5} y={10.5} width={4} height={4.5} rx={2} fill={shoulders} />
-      <Rect x={23.5} y={10.5} width={4} height={4.5} rx={2} fill={shoulders} />
-      <Rect x={13} y={10.5} width={10} height={5.5} rx={2} fill={focus === "pull" ? hi : chest} />
-      <Rect x={14} y={16.8} width={8} height={6} rx={1.8} fill={core} />
-      <Rect x={7.5} y={15.5} width={3.5} height={7.5} rx={1.7} fill={arms} />
-      <Rect x={25} y={15.5} width={3.5} height={7.5} rx={1.7} fill={arms} />
-      <Rect x={13.2} y={23.6} width={4.2} height={9.5} rx={2} fill={legs} />
-      <Rect x={18.6} y={23.6} width={4.2} height={9.5} rx={2} fill={legs} />
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2}>
+      <Path d="M17 3h4v4M7 21H3v-4M21 3l-7 7M3 21l7-7" />
     </Svg>
   );
 }
@@ -1209,7 +1230,10 @@ function MainScreen() {
                     stroke={sourceMode === "generate" ? colors.ink : colors.secondary}
                     strokeWidth={2}
                   >
-                    <Path d="M12 3v4M12 17v4M3 12h4M17 12h4m-2.9-6.1-2.8 2.8M8.7 15.3l-2.8 2.8m0-12.2 2.8 2.8m6.6 6.6 2.8 2.8" />
+                    <Rect x={3} y={3} width={7} height={7} rx={1.5} />
+                    <Rect x={14} y={3} width={7} height={7} rx={1.5} />
+                    <Rect x={3} y={14} width={7} height={7} rx={1.5} />
+                    <Rect x={14} y={14} width={7} height={7} rx={1.5} />
                   </Svg>
                   <Text
                     style={[
@@ -1217,7 +1241,7 @@ function MainScreen() {
                       { color: sourceMode === "generate" ? colors.ink : colors.secondary }
                     ]}
                   >
-                    Generate
+                    Build Plan
                   </Text>
                 </Pressable>
               </View>
@@ -1380,8 +1404,8 @@ function MainScreen() {
                     </Pressable>
                   </View>
 
-                  {/* Lyfta-Style 3x2 Visual Anatomical Muscle Tiles */}
-                  <View style={styles.muscleGrid}>
+                  {/* 2-Column Original ReelToRack Split Cards */}
+                  <View style={styles.splitGrid}>
                     {MUSCLE_TILES.map((m) => {
                       const selected = focus === m.id;
                       return (
@@ -1390,31 +1414,30 @@ function MainScreen() {
                           testID={`muscle-${m.id}`}
                           onPress={() => setFocus(m.id)}
                           style={[
-                            styles.muscleTile,
+                            styles.splitCard,
                             {
                               backgroundColor: selected ? colors.accentSoft : colors.tile,
-                              borderColor: selected ? colors.accent : "transparent"
+                              borderColor: selected ? colors.accent : colors.border
                             }
                           ]}
                         >
                           <View
                             style={[
-                              styles.muscleAvatar,
+                              styles.splitIconBox,
                               {
                                 backgroundColor: colors.card,
                                 borderColor: selected ? colors.accent : colors.border
                               }
                             ]}
                           >
-                            <MuscleGroupSvg
+                            <SplitGlyph
                               focus={m.id}
-                              hi={colors.muscleHi}
-                              base={colors.muscleBase}
+                              color={selected ? colors.accent : colors.secondary}
                             />
                           </View>
                           <Text
                             style={[
-                              styles.muscleLabel,
+                              styles.splitLabel,
                               { color: selected ? colors.accentText : colors.ink }
                             ]}
                           >
@@ -1430,7 +1453,7 @@ function MainScreen() {
                     onPress={() => void handleGenerateWorkout()}
                     style={[styles.primaryPillBtn, { backgroundColor: colors.accent }]}
                   >
-                    <Text style={styles.primaryPillText}>Generate Workout</Text>
+                    <Text style={styles.primaryPillText}>Build Routine</Text>
                   </Pressable>
                 </View>
               )}
@@ -1461,8 +1484,8 @@ function MainScreen() {
                   </Pressable>
                 </View>
 
-                <Text style={[styles.countSubtitle, { color: colors.secondary }]}>
-                  {plan.slots.length} Exercises
+                <Text style={[styles.countSubtitle, { color: colors.muted }]}>
+                  RACK SHEET · {plan.slots.length} MOVEMENTS
                 </Text>
 
                 {plan.slots.map((slot, idx) => {
@@ -1483,18 +1506,19 @@ function MainScreen() {
                         idx > 0 && { borderTopWidth: 1, borderTopColor: colors.border }
                       ]}
                     >
-                      <View style={styles.exMain}>
+                      <Pressable
+                        onPress={() => setExpandedSlotIdx(expanded ? null : slot.slotIndex)}
+                        style={styles.exMain}
+                      >
                         <View
                           style={[
-                            styles.exIconTile,
+                            styles.rackNumBox,
                             { backgroundColor: colors.tile, borderColor: colors.border }
                           ]}
                         >
-                          <ExerciseGlyph
-                            name={slot.finalDisplayName}
-                            color={colors.ink}
-                            isComplex={(slot.complexMultiplier ?? 1) > 1}
-                          />
+                          <Text style={[styles.rackNumText, { color: colors.secondary }]}>
+                            {String(slot.slotIndex + 1).padStart(2, "0")}
+                          </Text>
                         </View>
 
                         <View style={styles.exBody}>
@@ -1503,7 +1527,7 @@ function MainScreen() {
                           </Text>
                           <View style={styles.exMetaRow}>
                             <Text style={[styles.exMetaText, { color: colors.secondary }]}>
-                              {sets.length} {sets.length === 1 ? "Set" : "Sets"} · {reps} reps
+                              {sets.length} × {reps}
                               {wt ? ` · ${wt}` : ""}
                             </Text>
                             {slot.gymSwapApplied && (
@@ -1523,13 +1547,10 @@ function MainScreen() {
                           </View>
                         </View>
 
-                        <Pressable
-                          onPress={() => setExpandedSlotIdx(expanded ? null : slot.slotIndex)}
-                          style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
-                        >
-                          <Text style={{ color: colors.secondary, fontWeight: "800" }}>•••</Text>
-                        </Pressable>
-                      </View>
+                        <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={colors.muted} strokeWidth={2}>
+                          <Path d={expanded ? "m18 15-6-6-6 6" : "m6 9 6 6 6-6"} />
+                        </Svg>
+                      </Pressable>
 
                       {expanded && (
                         <View style={[styles.exDrawer, { backgroundColor: colors.tile }]}>
@@ -2350,7 +2371,7 @@ const styles = StyleSheet.create({
   circleBtn: {
     width: 34,
     height: 34,
-    borderRadius: 17,
+    borderRadius: 9,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
@@ -2360,8 +2381,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 5,
     height: 34,
-    paddingHorizontal: 12,
-    borderRadius: 999,
+    paddingHorizontal: 11,
+    borderRadius: 9,
     borderWidth: 1
   },
   pillText: { fontSize: 12.5, fontWeight: "600" },
@@ -2395,10 +2416,10 @@ const styles = StyleSheet.create({
   stack: { gap: 14 },
   innerStack: { gap: 12 },
   card: {
-    borderRadius: 20,
+    borderRadius: 14,
     borderWidth: 1,
-    padding: 16,
-    gap: 12
+    padding: 15,
+    gap: 11
   },
   modeSwitch: {
     flexDirection: "row",
@@ -2442,37 +2463,38 @@ const styles = StyleSheet.create({
   },
   compactBtnText: { color: "#FFF", fontSize: 14, fontWeight: "700" },
   pillsRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 7 },
-  muscleGrid: {
+  splitGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "space-between",
-    rowGap: 10
+    rowGap: 8
   },
-  muscleTile: {
-    width: "31.5%",
+  splitCard: {
+    width: "48.6%",
+    flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingVertical: 12,
-    paddingHorizontal: 6,
-    borderRadius: 16,
-    borderWidth: 1.5
+    gap: 9,
+    paddingVertical: 10,
+    paddingHorizontal: 11,
+    borderRadius: 11,
+    borderWidth: 1
   },
-  muscleAvatar: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+  splitIconBox: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
-  muscleLabel: { fontSize: 12.5, fontWeight: "600" },
+  splitLabel: { fontSize: 13.5, fontWeight: "600" },
   primaryPillBtn: {
     width: "100%",
-    minHeight: 48,
-    borderRadius: 999,
+    minHeight: 46,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 20
+    paddingHorizontal: 18
   },
   primaryPillText: { color: "#FFF", fontSize: 15, fontWeight: "700" },
   titleRow: {
@@ -2488,13 +2510,22 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     paddingVertical: 2
   },
-  countSubtitle: { fontSize: 13.5, fontWeight: "600" },
-  exRow: { paddingVertical: 11, gap: 8 },
-  exMain: { flexDirection: "row", alignItems: "center", gap: 12 },
+  countSubtitle: { fontSize: 11.5, fontWeight: "700", letterSpacing: 0.4 },
+  exRow: { paddingVertical: 10, gap: 8 },
+  exMain: { flexDirection: "row", alignItems: "center", gap: 11 },
+  rackNumBox: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  rackNumText: { fontSize: 11.5, fontWeight: "700" },
   exIconTile: {
-    width: 46,
-    height: 46,
-    borderRadius: 13,
+    width: 40,
+    height: 40,
+    borderRadius: 10,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
@@ -2506,9 +2537,9 @@ const styles = StyleSheet.create({
   miniBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 },
   miniBadgeText: { fontSize: 11, fontWeight: "600" },
   exDrawer: {
-    marginLeft: 58,
-    padding: 11,
-    borderRadius: 12,
+    marginLeft: 41,
+    padding: 10,
+    borderRadius: 10,
     gap: 8
   },
   emptyWrap: { alignItems: "center", justifyContent: "center", paddingVertical: 24 },
