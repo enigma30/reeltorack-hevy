@@ -263,12 +263,44 @@ textarea {
   white-space: nowrap;
 }
 
-.dot-live {
-  width: 7px;
-  height: 7px;
+.settings-btn-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.settings-connected-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: var(--ok);
-  flex-shrink: 0;
+  border: 2px solid var(--bg-surface);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.settings-row:first-of-type {
+  border-top: 0;
+}
+
+.settings-label {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.settings-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 1px;
 }
 
 /* Status Toast */

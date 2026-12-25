@@ -29,49 +29,34 @@ ReelToRack focuses exclusively on pre-workout compilation and post-workout progr
 
 ---
 
-## 3. Detailed Screen & Flow Architecture (3-Surface App)
+## 3. Minimal 3-Tab Screen & Flow Architecture (`Workout · Routines · Gym` + `⚙`)
 
-The web app uses **3 focused workspaces** plus a persistent **Top Bar** (`Active Gym Profile Pill` · `Daily Quota / BYOK Gemini Key` · `Hevy OAuth Status`):
+Both the Web/PWA (`apps/web`) and native Android/iOS (`mobile-expo`) apps share an identical, icon-driven, low-text layout:
+- **Top Bar:** Only the `[R2R] ReelToRack` mark on the left and a single **Settings Gear (`⚙`)** button on the right (displaying a small green status dot when connected to Hevy).
+- **Settings Sheet (`⚙`):** Houses all onboarding and utility preferences (`Hevy Account` Connect / Sign out, `Appearance` Light / Dark, `Units` `lb` / `kg`, `Optional Gemini API Key` BYOK, active gym summary, and `/privacy` link) so the main workspace stays clean and uncluttered.
+- **3 Main Tabs:** **`Workout`** · **`Routines`** · **`Gym`** (zero pre-loaded fake sample data).
 
-### Surface 1: **Reel -> Routine Studio** *(Default Landing Screen)*
+### Tab 1: **`Workout`** *(Default Landing Screen)*
 
-1. **Universal Video Input Bar (Multi-Tier Ingestion):**
-   - **Paste URL:** Accepts `youtube.com/watch?v=...`, `youtu.be/...`, `youtube.com/shorts/...`, `instagram.com/reel/...`, or `tiktok.com/...`.
-     - *YouTube / Shorts:* Sent **directly** to Gemini 4 via native YouTube video URI (`zero` scraping, `zero` datacenter IP blocks). Videos `<= 5 min` run Static 1-FPS (`~5s`); videos `> 5 min` engage **Gemini 4 Agentic Timeline Navigation** (`processing: "agentic"`).
-     - *Instagram Reel / TikTok URL:* Probes public OpenGraph metadata (`3.5s` hard timeout). Whenever direct datacenter media retrieval is login-walled, the UI transitions smoothly in-place (retaining extracted caption/URL context) to a 1-tap **"Upload Saved Reel / Clip (.mp4 / .mov)"** uploader backed by the Gemini Files API.
-   - **Direct Video File Upload:** Upload MP4 / MOV / WebM clips directly to Gemini Files API.
-   - **Instant Sample Workout Chips:**
-     - `Science-Based Push & Arm Hypertrophy (Custom "Katana Extension")`
-     - `Saved IG Reel: DB Bear Complex & Bayesian Arm Conditioning`
-     - `Mega-Gym Leg Day -> Auto-Adapted for 50-lb Hotel Gym`
+1. **Two Minimal Entry Modes (`Video / Reel` · `Build Plan`):**
+   - **`Video / Reel`:** Paste a YouTube / Shorts / Instagram Reel / TikTok URL, pick a saved `.mp4`/`.mov` clip (`Gemini Files API`), or tap `Text` to paste/type any movement flow (e.g., `DL -> Clean -> OHP`).
+     - *YouTube / Shorts:* Sent to Gemini 4 via native YouTube video URI (`<= 5 min` Static 1-FPS; `> 5 min` `processing: "agentic"`), with public metadata/transcript deterministic fallback.
+   - **`Build Plan`:** Pick session duration (`30m` · `45m` · `60m`) and tap a 2-column geometric split card (`Push` · `Pull` · `Legs` · `Upper` · `Full Body` · `Core & Flow`) tailored automatically to the active gym's available stations.
 
-2. **Interactive Routine Blueprint Preview (Before Syncing to Hevy):**
-   - Displays Routine Title, Source Attribution, Target Hevy Folder (`[ReelToRack]`), Custom Slot Meter, and active Gym Adaptation summary.
-   - Each extracted exercise card shows:
-     - `✅ Official Hevy ID` (preserving user's historical PRs & muscle volume stats).
-     - `✨ New Custom Exercise` (when match confidence `< 0.82` or movement is a chained complex)—with a **1-Tap Toggle: `Mint Custom Exercise` vs. `Use Native Fallback`**.
-     - `🔄 Adapted for [Active Gym Name]` (highlighted in amber whenever an exercise was automatically adapted for missing hardware, with a 1-tap *"Keep Original Move"* toggle).
-     - Sets, `rep_range`, `rest_seconds`, Superset badge, Hardware-Quantized Starting Weight, and **Pinned Timestamp Coaching Note** (`🎥 01:24 — ...`).
-   - Expandable **Hevy REST JSON Payload Inspector** (`POST /v1/exercise_templates` & `POST /v1/routines`).
-
-3. **Routine Limit & Custom Exercise Guards (`<= 7` Custom Exercises · `4` Free Routines · `150` Sets/Routine):**
-   - Counts existing `is_custom === true` templates from `GET /v1/exercise_templates` and auto-falls back to the closest native template + `[Custom Variant: ...]` note if `POST /v1/exercise_templates` hits `403 exceeds-custom-exercise-limit`.
-   - Applies concise **Short Names** (`<= 34` chars, e.g., `BB DL -> H.Clean -> OHP`, `KB Around the World`) with an inline editable Routine Title.
-   - Supports **3 Sync Modes** (`Create New Routine`, **`Append to Existing Routine`** keeping all previous exercises intact while deduplicating & enforcing Hevy's `150-set` routine cap, and **`Replace Routine Slot`**)—every mutation saving a pre-change backup for **1-Tap Undo**.
+2. **Numbered Rack Sheet & `Save to Hevy` Sheet:**
+   - Displays an inline-editable Routine Title and numbered `01` / `02` Rack Sheet rows (`Title` + `Sets · Rep Range`, plus concise `Custom` or `Adapted` badges).
+   - Tapping a row expands lightweight inline controls (`Rename` custom move, toggle `Use Native` vs `Use Custom Move`, and view the concise timestamped coaching cue).
+   - Tapping **`Save to Hevy`** opens a minimal save sheet supporting **`New Routine`** (with Hevy Folder picker: `My Routines`, existing folders, or `+ Folder`), **`Add to Existing`** (appending while deduplicating & enforcing Hevy's `150-set` cap), and **`Replace`** (protecting `"All"` / `>= 25`-exercise mega-routines)—backed by pre-mutation snapshots for **1-Tap Undo** in the confirmation toast.
 
 ---
 
-### Surface 2: **My Gyms & 15s Video Scanner**
+### Tab 2: **`Routines`**
 
-1. **1-Tap Presets + Granular Toggles:**
-   - Start from *Full Commercial Gym*, *Neighborhood Gym (No EZ-Bar · 10-lb Stacks)*, *Home Garage Rack*, or *Hotel Fitness Center (DBs <= 50 lb + 10-lb Cable)*.
-   - Customize `Max Dumbbell`, `Cable Stack Pin Jump (5 / 10 / 15 lb)`, `5-lb Micro-Weight Add-On`, and individual stations (`Olympic Barbell`, `EZ-Curl Bar`, `Dual Adjustable Cable`, `Pendulum/Hack Squat`, `Pec Deck`, etc.).
-2. **15-Second Gym Video Scan (Gemini 4 Multimodal Room Inventory):**
-   - Upload a 10–30s pan across a hotel or apartment gym (or run the pre-loaded **15s Marriott Hotel Gym Sample Scan**) to auto-populate a structured `GymProfile` and re-compile the active routine in `<10ms`.
+- Lists live connected Hevy routines (`GET /v1/routines` & `GET /v1/routine_folders`) with exercise/set counts, folder badges, inline **`Rename`** (`PUT /v1/routines/{id}` with Undo snapshot), `+ Add` shortcut when a compiled workout is open, and automatic `Protected` badges on `"All"` or `>= 25`-exercise routines.
 
 ---
 
-### Surface 3: **Webhook Progression & 1-Tap Undo**
+### Tab 3: **`Gym`**
 
-- Lists recent post-workout **Increment-Aware Double Progression** receipts (`workout.created` -> `GET /v1/workouts/{id}` -> `PUT /v1/routines/{id}`), Epley bridge rep ceilings across `10-lb` stack jumps, and `3x` mechanical tonnage tracking for Chained Complexes.
-- Includes interactive **Simulate Webhook** triggers and immutable pre-mutation backups (`rtr_snapshots`) for **1-Tap Restore**.
+- Starts cleanly from a single deduplicated **`My Gym`** profile (with optional `+` quick-add for `Office Gym`, `Hotel Gym`, `Home Gym`, or any custom name, plus inline rename & delete).
+- Provides 1-tap `MAX DB` (`50`–`120`) and `CABLE STEP` (`5` / `10` / `15`) chips alongside a **2-column visual Equipment Grid** (`14` stations, tap to toggle available `✓` vs missing `✕`) that deterministically re-compiles workouts in `<10ms`.

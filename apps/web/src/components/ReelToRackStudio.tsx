@@ -264,9 +264,9 @@ export function ReelToRackStudio() {
   const [isRenamingGym, setIsRenamingGym] = useState(false);
   const [gymNameDraft, setGymNameDraft] = useState("");
 
-  // Optional BYOK Gemini Key
+  // Consolidated Settings Sheet (Hevy Account, Theme, Units, Optional Gemini Key)
   const [byokKey, setByokKey] = useState("");
-  const [showKeyModal, setShowKeyModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
 
   // Toast
   const [toast, setToast] = useState<{
@@ -787,76 +787,21 @@ export function ReelToRackStudio() {
         </nav>
 
         <div className="top-actions">
-          <button
-            type="button"
-            className="pill-chip gym-top-chip"
-            title="Select or edit gym equipment"
-            onClick={() => setActiveTab("gym")}
-          >
-            <span>{activeGym.name}</span>
-            {missingCount > 0 && (
-              <span style={{ color: "var(--warn)", fontSize: 11.5 }}>· {missingCount} off</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            className="circle-btn"
-            aria-label="Toggle theme"
-            onClick={toggleTheme}
-          >
-            {theme === "light" ? (
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          <div className="settings-btn-wrap">
+            <button
+              type="button"
+              className="circle-btn"
+              aria-label="Settings"
+              title="Settings & Account"
+              onClick={() => setShowSettingsModal(true)}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
               </svg>
-            ) : (
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="5" />
-                <path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72 1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
-              </svg>
-            )}
-          </button>
-
-          <button
-            type="button"
-            className="circle-btn"
-            aria-label="Gemini API Key"
-            title="Optional Gemini API Key"
-            onClick={() => setShowKeyModal(true)}
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="7.5" cy="15.5" r="4.5" />
-              <path d="m10.8 12.2 9.2-9.2M17 6l3 3" />
-            </svg>
-          </button>
-
-          {!sessionLoaded ? null : isConnected ? (
-            <>
-              <span className="auth-badge">
-                <span className="dot-live" />
-                <span>@{sessionState?.username ?? "hevy"}</span>
-              </span>
-              <button
-                type="button"
-                className="circle-btn"
-                aria-label="Sign out of Hevy"
-                title="Sign out"
-                onClick={async () => {
-                  await fetch("/api/hevy/oauth/disconnect", { method: "POST" });
-                  await refreshSession();
-                  setToast({ kind: "success", text: "Signed out" });
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
-                </svg>
-              </button>
-            </>
-          ) : (
-            <a href="/api/hevy/oauth/start" className="pill-chip primary">
-              Connect Hevy
-            </a>
-          )}
+            </button>
+            {sessionLoaded && isConnected && <span className="settings-connected-dot" />}
+          </div>
         </div>
       </header>
 
@@ -1794,46 +1739,129 @@ export function ReelToRackStudio() {
         </div>
       )}
 
-      {/* Minimal Gemini Key Sheet */}
-      {showKeyModal && (
+      {/* Consolidated Settings & Onboarding Sheet */}
+      {showSettingsModal && (
         <div
           className="modal-backdrop"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setShowKeyModal(false);
+            if (e.target === e.currentTarget) setShowSettingsModal(false);
           }}
         >
-          <div className="modal-sheet" role="dialog" aria-modal="true">
+          <div className="modal-sheet" role="dialog" aria-modal="true" aria-label="Settings">
             <div className="workout-title-row" style={{ marginBottom: 0 }}>
-              <h2 style={{ fontSize: 18, fontWeight: 750 }}>Gemini API Key</h2>
+              <h2 style={{ fontSize: 18, fontWeight: 750 }}>Settings</h2>
               <button
                 type="button"
                 className="circle-btn"
-                onClick={() => setShowKeyModal(false)}
+                onClick={() => setShowSettingsModal(false)}
               >
                 ×
               </button>
             </div>
-            <input
-              type="password"
-              className="input-box"
-              placeholder="AIzaSy..."
-              value={byokKey}
-              onChange={(e) => setByokKey(e.target.value)}
-            />
-            <button
-              type="button"
-              className="primary-pill-btn"
-              onClick={() => {
-                if (byokKey.trim()) {
-                  window.sessionStorage.setItem(BYOK_STORAGE_KEY, byokKey.trim());
-                } else {
-                  window.sessionStorage.removeItem(BYOK_STORAGE_KEY);
-                }
-                setShowKeyModal(false);
-              }}
-            >
-              Save
-            </button>
+
+            {/* Hevy Account */}
+            <div className="settings-row">
+              <div>
+                <div className="settings-label">Hevy Account</div>
+                <div className="settings-sub">
+                  {isConnected ? `Connected as @${sessionState?.username ?? "hevy"}` : "Not connected"}
+                </div>
+              </div>
+              {isConnected ? (
+                <button
+                  type="button"
+                  className="pill-chip"
+                  onClick={async () => {
+                    await fetch("/api/hevy/oauth/disconnect", { method: "POST" });
+                    await refreshSession();
+                    setToast({ kind: "success", text: "Signed out" });
+                  }}
+                >
+                  Sign out
+                </button>
+              ) : (
+                <a href="/api/hevy/oauth/start" className="pill-chip primary">
+                  Connect
+                </a>
+              )}
+            </div>
+
+            {/* Theme */}
+            <div className="settings-row">
+              <div className="settings-label">Appearance</div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  className={`pill-chip ${theme === "light" ? "active" : ""}`}
+                  onClick={() => {
+                    if (theme !== "light") toggleTheme();
+                  }}
+                >
+                  Light
+                </button>
+                <button
+                  type="button"
+                  className={`pill-chip ${theme === "dark" ? "active" : ""}`}
+                  onClick={() => {
+                    if (theme !== "dark") toggleTheme();
+                  }}
+                >
+                  Dark
+                </button>
+              </div>
+            </div>
+
+            {/* Weight Units */}
+            <div className="settings-row">
+              <div className="settings-label">Units</div>
+              <div style={{ display: "flex", gap: 6 }}>
+                {(["lb", "kg"] as const).map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    className={`pill-chip ${activeGym.unitSystem === u ? "active" : ""}`}
+                    onClick={() => void saveGymUpdate({ ...activeGym, unitSystem: u })}
+                  >
+                    {u}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Optional Gemini API Key */}
+            <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 11, display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="settings-label">Gemini API Key (Optional)</div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  type="password"
+                  className="input-box"
+                  style={{ height: 40 }}
+                  placeholder="AIzaSy..."
+                  value={byokKey}
+                  onChange={(e) => setByokKey(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="pill-chip primary"
+                  style={{ height: 40 }}
+                  onClick={() => {
+                    if (byokKey.trim()) {
+                      window.sessionStorage.setItem(BYOK_STORAGE_KEY, byokKey.trim());
+                    } else {
+                      window.sessionStorage.removeItem(BYOK_STORAGE_KEY);
+                    }
+                    setShowSettingsModal(false);
+                  }}
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-muted)" }}>
+              <span>Active gym: {activeGym.name}{missingCount > 0 ? ` (${missingCount} off)` : ""}</span>
+              <a href="/privacy" style={{ textDecoration: "underline" }}>Privacy</a>
+            </div>
           </div>
         </div>
       )}

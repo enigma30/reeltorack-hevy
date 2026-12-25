@@ -497,7 +497,7 @@ function MainScreen() {
   const [folders, setFolders] = useState<ExistingHevyFolder[]>([]);
   const [byokKey, setByokKey] = useState("");
   const [byokDraft, setByokDraft] = useState("");
-  const [showKeyModal, setShowKeyModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
 
   // Gyms (Starts with 1 clean "My Gym" — zero fake preset spam)
   const [gyms, setGyms] = useState<GymProfile[]>([DEFAULT_MY_GYM]);
@@ -1065,73 +1065,30 @@ function MainScreen() {
         </View>
 
         <View style={styles.topActions}>
-          <Pressable
-            testID="theme-toggle"
-            onPress={() => {
-              const next = isDark ? "light" : "dark";
-              setThemeOverride(next);
-              void persistLocal({ themeOverride: next });
-            }}
-            style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
-          >
-            {isDark ? (
-              <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={2}>
-                <Circle cx={12} cy={12} r={5} />
-                <Path d="M12 1v2m0 18v2M4.22 4.22l1.42 1.42m12.72 12.72 1.42 1.42M1 12h2m18 0h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+          <View style={styles.settingsBtnWrap}>
+            <Pressable
+              testID="settings-btn"
+              accessibilityLabel="Settings"
+              onPress={() => {
+                setByokDraft(byokKey);
+                setShowSettingsModal(true);
+              }}
+              style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
+            >
+              <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={2}>
+                <Circle cx={12} cy={12} r={3} />
+                <Path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
               </Svg>
-            ) : (
-              <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={2}>
-                <Path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </Svg>
-            )}
-          </Pressable>
-
-          <Pressable
-            testID="key-btn"
-            onPress={() => {
-              setByokDraft(byokKey);
-              setShowKeyModal(true);
-            }}
-            style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
-          >
-            <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={2}>
-              <Circle cx={7.5} cy={15.5} r={4.5} />
-              <Path d="m10.8 12.2 9.2-9.2M17 6l3 3" />
-            </Svg>
-          </Pressable>
-
-          {hevyConnected ? (
-            <View style={styles.authRow}>
+            </Pressable>
+            {hevyConnected && (
               <View
                 style={[
-                  styles.authBadge,
-                  { backgroundColor: colors.okBg, borderColor: colors.okBorder }
+                  styles.settingsDot,
+                  { backgroundColor: colors.ok, borderColor: colors.card }
                 ]}
-              >
-                <View style={[styles.liveDot, { backgroundColor: colors.ok }]} />
-                <Text style={[styles.authText, { color: colors.ok }]} numberOfLines={1}>
-                  @{hevyUsername ?? "hevy"}
-                </Text>
-              </View>
-              <Pressable
-                testID="signout-btn"
-                onPress={() => void handleSignOut()}
-                style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
-              >
-                <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke={colors.secondary} strokeWidth={2}>
-                  <Path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
-                </Svg>
-              </Pressable>
-            </View>
-          ) : (
-            <Pressable
-              testID="connect-hevy-btn"
-              onPress={() => void handleConnectHevy()}
-              style={[styles.pillChip, { backgroundColor: colors.accent, borderColor: colors.accent }]}
-            >
-              <Text style={styles.primaryChipText}>Connect Hevy</Text>
-            </Pressable>
-          )}
+              />
+            )}
+          </View>
         </View>
       </View>
 
@@ -2283,54 +2240,175 @@ function MainScreen() {
         </View>
       </Modal>
 
-      {/* Minimal Gemini Key Modal */}
+      {/* Consolidated Settings & Onboarding Sheet */}
       <Modal
-        visible={showKeyModal}
+        visible={showSettingsModal}
         transparent
-        animationType="fade"
-        onRequestClose={() => setShowKeyModal(false)}
+        animationType="slide"
+        onRequestClose={() => setShowSettingsModal(false)}
       >
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalSheet, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <View style={styles.titleRow}>
               <Text style={[styles.pageHeading, { color: colors.ink, fontSize: 18 }]}>
-                Gemini API Key
+                Settings
               </Text>
               <Pressable
-                onPress={() => setShowKeyModal(false)}
+                testID="close-settings-btn"
+                onPress={() => setShowSettingsModal(false)}
                 style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
               >
                 <Text style={{ color: colors.secondary, fontSize: 17 }}>×</Text>
               </Pressable>
             </View>
-            <TextInput
-              style={[
-                styles.inputBox,
-                {
-                  backgroundColor: colors.bg,
-                  borderColor: colors.borderStrong,
-                  color: colors.ink
-                }
-              ]}
-              placeholder="AIzaSy..."
-              placeholderTextColor={colors.muted}
-              value={byokDraft}
-              onChangeText={setByokDraft}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry
-            />
-            <Pressable
-              onPress={async () => {
-                const clean = byokDraft.trim();
-                setByokKey(clean);
-                await writeSecureItem(SECURE_BYOK_KEY, clean || null);
-                setShowKeyModal(false);
-              }}
-              style={[styles.primaryPillBtn, { backgroundColor: colors.accent }]}
-            >
-              <Text style={styles.primaryPillText}>Save</Text>
-            </Pressable>
+
+            {/* Hevy Account */}
+            <View style={[styles.settingsRow, { borderTopColor: colors.border }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.settingsLabel, { color: colors.ink }]}>Hevy Account</Text>
+                <Text style={[styles.settingsSub, { color: colors.secondary }]}>
+                  {hevyConnected ? `Connected as @${hevyUsername ?? "hevy"}` : "Not connected"}
+                </Text>
+              </View>
+              {hevyConnected ? (
+                <Pressable
+                  testID="signout-btn"
+                  onPress={() => {
+                    setShowSettingsModal(false);
+                    void handleSignOut();
+                  }}
+                  style={[styles.pillChip, { backgroundColor: colors.tile, borderColor: colors.border }]}
+                >
+                  <Text style={[styles.pillText, { color: colors.ink }]}>Sign out</Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  testID="connect-hevy-btn"
+                  onPress={() => {
+                    setShowSettingsModal(false);
+                    void handleConnectHevy();
+                  }}
+                  style={[styles.pillChip, { backgroundColor: colors.accent, borderColor: colors.accent }]}
+                >
+                  <Text style={styles.primaryChipText}>Connect</Text>
+                </Pressable>
+              )}
+            </View>
+
+            {/* Appearance */}
+            <View style={[styles.settingsRow, { borderTopColor: colors.border }]}>
+              <Text style={[styles.settingsLabel, { color: colors.ink }]}>Appearance</Text>
+              <View style={styles.authRow}>
+                {(["light", "dark"] as const).map((mode) => {
+                  const active = (mode === "dark") === isDark;
+                  return (
+                    <Pressable
+                      key={mode}
+                      testID={`theme-${mode}`}
+                      onPress={() => {
+                        setThemeOverride(mode);
+                        void persistLocal({ themeOverride: mode });
+                      }}
+                      style={[
+                        styles.pillChip,
+                        {
+                          backgroundColor: active ? colors.accentSoft : colors.tile,
+                          borderColor: active ? colors.accent : colors.border
+                        }
+                      ]}
+                    >
+                      <Text style={[styles.pillText, { color: active ? colors.accentText : colors.ink }]}>
+                        {mode === "light" ? "Light" : "Dark"}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Weight Units */}
+            <View style={[styles.settingsRow, { borderTopColor: colors.border }]}>
+              <Text style={[styles.settingsLabel, { color: colors.ink }]}>Units</Text>
+              <View style={styles.authRow}>
+                {(["lb", "kg"] as const).map((u) => {
+                  const active = activeGym.unitSystem === u;
+                  return (
+                    <Pressable
+                      key={u}
+                      testID={`unit-${u}`}
+                      onPress={() => void saveGymUpdate({ ...activeGym, unitSystem: u })}
+                      style={[
+                        styles.pillChip,
+                        {
+                          backgroundColor: active ? colors.accentSoft : colors.tile,
+                          borderColor: active ? colors.accent : colors.border
+                        }
+                      ]}
+                    >
+                      <Text style={[styles.pillText, { color: active ? colors.accentText : colors.ink }]}>
+                        {u}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Optional Gemini API Key */}
+            <View style={{ borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 11, gap: 8 }}>
+              <Text style={[styles.settingsLabel, { color: colors.ink }]}>
+                Gemini API Key (Optional)
+              </Text>
+              <View style={styles.linkRow}>
+                <TextInput
+                  style={[
+                    styles.inputBox,
+                    {
+                      flex: 1,
+                      height: 40,
+                      backgroundColor: colors.bg,
+                      borderColor: colors.borderStrong,
+                      color: colors.ink
+                    }
+                  ]}
+                  placeholder="AIzaSy..."
+                  placeholderTextColor={colors.muted}
+                  value={byokDraft}
+                  onChangeText={setByokDraft}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry
+                />
+                <Pressable
+                  testID="save-byok-btn"
+                  onPress={async () => {
+                    const clean = byokDraft.trim();
+                    setByokKey(clean);
+                    await writeSecureItem(SECURE_BYOK_KEY, clean || null);
+                    setShowSettingsModal(false);
+                  }}
+                  style={[
+                    styles.pillChip,
+                    { height: 40, backgroundColor: colors.accent, borderColor: colors.accent }
+                  ]}
+                >
+                  <Text style={styles.primaryChipText}>Save</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            {/* Active Gym Summary & Privacy */}
+            <View style={[styles.titleRow, { paddingTop: 2 }]}>
+              <Text style={{ fontSize: 12, color: colors.muted }}>
+                Active gym: {activeGym.name}
+                {missingCount > 0 ? ` (${missingCount} off)` : ""}
+              </Text>
+              <Pressable onPress={() => void RNLinking.openURL(`${API_BASE}/privacy`)} hitSlop={8}>
+                <Text style={{ fontSize: 12, color: colors.muted, textDecorationLine: "underline" }}>
+                  Privacy
+                </Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>
@@ -2368,6 +2446,26 @@ const styles = StyleSheet.create({
   brandMarkText: { color: "#FFF", fontSize: 12, fontWeight: "800" },
   brandName: { fontSize: 16.5, fontWeight: "700", letterSpacing: -0.3 },
   topActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  settingsBtnWrap: { position: "relative" },
+  settingsDot: {
+    position: "absolute",
+    top: -2,
+    right: -2,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    borderWidth: 2
+  },
+  settingsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingTop: 11,
+    borderTopWidth: 1
+  },
+  settingsLabel: { fontSize: 14, fontWeight: "600" },
+  settingsSub: { fontSize: 12, marginTop: 1 },
   circleBtn: {
     width: 34,
     height: 34,
