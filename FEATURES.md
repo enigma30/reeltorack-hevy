@@ -29,34 +29,36 @@ ReelToRack focuses exclusively on pre-workout compilation and post-workout progr
 
 ---
 
-## 3. Minimal 3-Tab Screen & Flow Architecture (`Workout · Routines · Gym` + `⚙`)
+## 3. Minimal 3-Tab Screen & Flow Architecture (`Import · Routines · Gym` + `⚙`)
 
 Both the Web/PWA (`apps/web`) and native Android/iOS (`mobile-expo`) apps share an identical, icon-driven, low-text layout:
 - **Top Bar:** Only the `[R2R] ReelToRack` mark on the left and a single **Settings Gear (`⚙`)** button on the right (displaying a small green status dot when connected to Hevy).
-- **Settings Sheet (`⚙`):** Houses all onboarding and utility preferences (`Hevy Account` Connect / Sign out, `Appearance` Light / Dark, `Units` `lb` / `kg`, `Optional Gemini API Key` BYOK, active gym summary, and `/privacy` link) so the main workspace stays clean and uncluttered.
-- **3 Main Tabs:** **`Workout`** · **`Routines`** · **`Gym`** (zero pre-loaded fake sample data).
+- **Settings Sheet (`⚙`):** Houses all onboarding and utility preferences (`Hevy Account` Connect / Sign out, **`AI Key`** `My key` · `Free pool` · `Off` with live `Check` / `Clear` / `Remember`, `Appearance` Light / Dark, `Units` `lb` / `kg`, `Replay tips`, active gym summary, and `/privacy` link) so the main workspace stays clean and uncluttered.
+- **3 Main Tabs:** **`Import`** · **`Routines`** · **`Gym`**.
 
-### Tab 1: **`Workout`** *(Default Landing Screen)*
+### Tab 1: **`Import`** *(Default Landing Screen)*
 
-1. **Two Minimal Entry Modes (`Video / Reel` · `Build Plan`):**
-   - **`Video / Reel`:** Paste a YouTube / Shorts / Instagram Reel / TikTok URL, pick a saved `.mp4`/`.mov` clip (`Gemini Files API`), or tap `Text` to paste/type any movement flow (e.g., `DL -> Clean -> OHP`).
-     - *YouTube / Shorts:* Sent to Gemini 4 via native YouTube video URI (`<= 5 min` Static 1-FPS; `> 5 min` `processing: "agentic"`), with public metadata/transcript deterministic fallback.
+1. **Two Minimal Entry Modes (`Video / Reel` · `Build Plan`) + Real Pre-Parsed YouTube Sample Chips:**
+   - **`Video / Reel`:** Paste a YouTube / Shorts / Instagram Reel / TikTok URL, pick or share a saved `.mp4`/`.mov` clip (`Gemini Files API` + PWA `POST /share-target` + Android `SEND video/*`), tap `Paste text` to compile any movement flow (`DL -> Clean -> OHP`), or try 1 of **3 real, public, pre-parsed YouTube sample chips** (`DL → Clean → OHP`, `Hotel DB Push`, `KB Around the World`) in `<1s` at `$0`.
+     - *YouTube / Shorts:* Sent to Gemini 4 via native YouTube video URI (`<= 5 min` Static 1-FPS; `> 5 min` `processing: "agentic"`), with public chapters/captions/description deterministic fallback.
+     - *Instagram Reel / TikTok:* Probes public metadata first; if login-walled, renders a calm inline **2-Button Rescue Strip** (`Pick saved video` · `Paste caption`).
    - **`Build Plan`:** Pick session duration (`30m` · `45m` · `60m`) and tap a 2-column geometric split card (`Push` · `Pull` · `Legs` · `Upper` · `Full Body` · `Core & Flow`) tailored automatically to the active gym's available stations.
 
 2. **Numbered Rack Sheet & `Save to Hevy` Sheet:**
-   - Displays an inline-editable Routine Title (preserved across gym/slot recompiles) and numbered `01` / `02` Rack Sheet rows (`Title` + `Sets · Reps/Seconds · Weight`, plus concise `Custom` or `Adapted` badges), auto-scrolling into view on compile.
-   - Tapping a row expands compact inline controls (`−/+ Sets`, `−/+ Reps` or `Seconds`, `−/+ Weight`, `Rename` custom move with duplicate guard, toggle `Use Native` vs `Use Custom Move`, `Remove`, and timestamped coaching cue), plus a quiet `+ Add exercise` row above `Save to Hevy`.
-   - Active Rack Sheet drafts persist in `sessionStorage` across Hevy OAuth redirects so signing in immediately restores the user's draft and opens **`Save to Hevy`** (`New Routine` + Folder picker, `Add to Existing`, and `Replace` with `"All"` / `>= 25`-exercise protection and **1-Tap Undo**).
+   - Displays an inline-editable Routine Title, an instant **`My Gym ▾` gym switcher** right in the Rack Sheet header, an **`aiSource` provenance subtitle** (`AI · your key`, `AI · free pool`, `Cached sample`, `Parsed from text`), and numbered `01` / `02` Rack Sheet rows with video timestamps (`🎥 00:18`), superset left brackets (`┃ Superset A`), low-confidence `?` indicators, and `✦ New` / `⇄ Adapted` badges.
+   - Tapping a row expands compact inline controls (`−/+ Sets`, `−/+ Reps` or `Seconds`, `−/+ Weight`, `Rename`, `Use native` / `Use custom`, `Remove`), plus a **Custom Exercise Preview Card** showing exact Hevy equipment, primary/secondary muscles, chained complex bottleneck phases, reuse status, and `Custom slots: X of 7 used`.
+   - Active Rack Sheet drafts persist across Hevy OAuth redirects and save via a clean 2-option **`Save to Hevy`** sheet (`New routine` + Folder picker, or `Add to routine`, revealing `Replace` only when Hevy's 4-routine Free-tier cap is reached, with idempotent custom exercise reuse, `"All"` protection, and **1-Tap Undo**).
 
 ---
 
 ### Tab 2: **`Routines`**
 
-- Lists live connected Hevy routines (`GET /v1/routines` & `GET /v1/routine_folders`) with exercise/set counts, folder badges, `Open Hevy` shortcut, inline **`Rename`** (`PUT /v1/routines/{id}` with Undo snapshot), `+ Add` shortcut when a compiled workout is open, and automatic `Protected` badges on `"All"` or `>= 25`-exercise routines.
+- Lists live connected Hevy routines (`GET /v1/routines` & `GET /v1/routine_folders`) with exercise/set counts, folder badges, `Open Hevy` shortcut, inline **`Rename`** (`PUT /v1/routines/{id}` with Undo snapshot), `+ Add` shortcut when a compiled workout is open, and automatic `Protected` locks on `"All"` or `>= 25`-exercise routines.
 
 ---
 
 ### Tab 3: **`Gym`**
 
 - Starts cleanly from a single deduplicated **`My Gym`** profile (with optional `+` quick-add for `Office Gym`, `Hotel Gym`, `Home Gym`, or any custom name, plus duplicate-safe inline rename & delete).
-- Provides unit-converting `MAX DB` (`35`–`120 lb` / `15`–`50 kg`) and `CABLE STEP` (`5`–`15 lb` / `2.5`–`7.5 kg`) chips alongside a **16-tile 2-column visual Equipment Grid** (`Dumbbells`, `Kettlebells`, and `14` stations, tap to toggle available `✓` vs missing `✕`) that deterministically re-compiles workouts in `<10ms`.
+- Includes **`📷 Scan gym` (Multi-Photo AI Equipment Scanner):** take or pick up to **6 photos** → Gemini 4 Vision (`isGymEnvironment` double-guard rejects non-gym photos like bedrooms with HTTP `422` and zero changes) → previews `Found X · Missing: ...` and detected (`•`) dots across the 16-tile grid so the user can adjust any tile before tapping **`Save to [Active Gym]`** or **`Save as new gym…`**.
+- Provides unit-converting `MAX DB` (`35`–`120 lb` / `15`–`50 kg`) and `CABLE STEP` (`5`–`15 lb` / `2.5`–`7.5 kg`) chips alongside the **16-tile 2-column visual Equipment Grid** (`Dumbbells`, `Kettlebells`, and `14` stations) that deterministically re-compiles workouts in `<10ms`.

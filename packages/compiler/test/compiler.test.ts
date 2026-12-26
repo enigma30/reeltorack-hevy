@@ -288,4 +288,89 @@ describe("@reeltorack/compiler Native-First Matcher & Gym-Swap Compiler", () => 
     expect(coreExtract.movements.some((m) => m.primaryMuscle === "abdominals")).toBe(true);
     expect(coreExtract.movements.some((m) => /^KB /i.test(m.rawName))).toBe(false);
   });
+
+  it("propagates low-confidence flags, superset groups, and reuses existing user custom exercises without duplicates", () => {
+    const existingKatanaCustom: HevyExerciseTemplate = {
+      id: "user-custom-katana-99",
+      title: "Katana Cable Tricep Extension",
+      type: "weight_reps",
+      primary_muscle_group: "triceps",
+      secondary_muscle_groups: ["shoulders"],
+      equipment: "machine",
+      is_custom: true,
+      thumbnail_url: null
+    };
+
+    const extractWithLowConf: VideoWorkoutExtract = {
+      ...SAMPLE_YOUTUBE_EXTRACT,
+      movements: SAMPLE_YOUTUBE_EXTRACT.movements.map((m, idx) =>
+        idx === 2 ? { ...m, confidence: 0.65 } : { ...m, confidence: 0.94 }
+      )
+    };
+
+    const commercialGym = getGymPresetById("commercial-full");
+    const plan = compileWorkoutToHevyPlan(extractWithLowConf, commercialGym, {
+      liveTemplates: [...SEED_HEVY_TEMPLATES, existingKatanaCustom]
+    });
+
+    // Existing custom Katana is reused directly (0 new custom mints!)
+    expect(plan.newCustomMintCount).toBe(0);
+    expect(plan.slots[1]?.resolution).toBe("NATIVE_MATCH");
+    expect(plan.slots[1]?.reusesExistingCustom).toBe(true);
+    expect(plan.hevyPostRoutinePayload.routine.exercises[1]?.exercise_template_id).toBe(
+      "user-custom-katana-99"
+    );
+
+    // Superset group 1 preserved on slots 1 and 2 + Hevy payload superset_id
+    expect(plan.slots[1]?.supersetGroup).toBe(1);
+    expect(plan.slots[2]?.supersetGroup).toBe(1);
+    expect(plan.hevyPostRoutinePayload.routine.exercises[1]?.superset_id).toBe(1);
+    expect(plan.hevyPostRoutinePayload.routine.exercises[2]?.superset_id).toBe(1);
+
+    // Slot 2 (confidence 0.65) flagged for lowConfidenceReview
+    expect(plan.slots[2]?.lowConfidenceReview).toBe(true);
+    expect(plan.slots[0]?.lowConfidenceReview).toBe(false);
+  });
+
+  it("adapts Barbell Chained Complexes (BB DL -> H.Clean -> OHP) to Dumbbell Complexes in Hotel gyms without barbells", () => {
+    const hotelGym = getGymPresetById("hotel-50lb-10stack");
+    const bbComplexExtract: VideoWorkoutExtract = {
+      ...SAMPLE_YOUTUBE_EXTRACT,
+      movements: [
+        {
+          orderIndex: 0,
+          rawName: "BB DL -> H.Clean -> OHP",
+          canonicalAliases: [],
+          timestampStartSec: 8,
+          isChainedComplex: true,
+          complexPhases: [
+            { phaseName: "Deadlift", primaryMuscle: "hamstrings", isStrengthBottleneck: false },
+            { phaseName: "Hang Clean", primaryMuscle: "full_body", isStrengthBottleneck: false },
+            { phaseName: "Overhead Press", primaryMuscle: "shoulders", isStrengthBottleneck: true }
+          ],
+          movementPattern: "carry_or_complex",
+          resistanceProfile: "mid_range",
+          exerciseType: "weight_reps",
+          requiredEquipmentCategory: "barbell",
+          specificHardwareTag: "barbell_olympic",
+          primaryMuscle: "full_body",
+          secondaryMuscles: ["shoulders", "hamstrings"],
+          supersetGroup: null,
+          restSeconds: 150,
+          warmupSets: 0,
+          workingSets: 4,
+          repRange: { start: 5, end: 5 },
+          durationSeconds: null,
+          prescribedLoad: { value: 95, unit: "lb" },
+          coachingCue: "Pace load by OHP."
+        }
+      ]
+    };
+
+    const adaptedPlan = compileWorkoutToHevyPlan(bbComplexExtract, hotelGym);
+    expect(adaptedPlan.slots[0]?.gymSwapApplied?.fromHardware).toBe("barbell_olympic");
+    expect(adaptedPlan.slots[0]?.finalDisplayName).toBe("DB RDL -> H.Clean -> OHP");
+    expect(adaptedPlan.slots[0]?.customDraft?.exercise.equipment_category).toBe("dumbbell");
+    expect(adaptedPlan.slots[0]?.quantizedDisplayLoad?.value).toBeLessThanOrEqual(50);
+  });
 });

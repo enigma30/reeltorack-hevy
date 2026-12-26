@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { GYM_PRESETS } from "@reeltorack/shared";
 import { todayUtcDateKey } from "@reeltorack/storage";
+import { isFreePoolInCooldown } from "@/lib/gemini-key";
 import {
   encryptVaultCookieValue,
   getAuthenticatedSession,
@@ -78,7 +79,10 @@ export async function GET() {
     oauthConfigured: Boolean(
       process.env.HEVY_CLIENT_ID?.trim() && process.env.HEVY_CLIENT_SECRET?.trim()
     ),
-    serverGeminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    serverGeminiConfigured: Boolean(
+      process.env.GEMINI_FREE_TIER_KEY?.trim() || process.env.GEMINI_API_KEY?.trim()
+    ),
+    freePoolCooldown: isFreePoolInCooldown(),
     costShield: {
       maxDailyServerCalls: limits.maxDailyServerCalls,
       maxDailyUserCalls: limits.maxDailyUserCalls,

@@ -156,4 +156,27 @@ describe("@reeltorack/shared namespace & Hevy schema contracts", () => {
     expect(capped.allowed).toBe(false);
     if (!capped.allowed) expect(capped.reasonCode).toBe("DAILY_SERVER_POOL_EXHAUSTED");
   });
+
+  it("permits anonymous trial calls when allowAnonymousOnUnbilledFreeTier is enabled while still enforcing per-user caps", () => {
+    const allowedAnon = evaluateCostShield({
+      isCachedOrDemo: false,
+      allowAnonymousOnUnbilledFreeTier: true,
+      todayGlobalServerCalls: 12,
+      todayUserServerCalls: 2
+    });
+    expect(allowedAnon).toEqual({
+      allowed: true,
+      keySource: "server_community_pool",
+      consumeServerPoolQuota: true
+    });
+
+    const cappedAnon = evaluateCostShield({
+      isCachedOrDemo: false,
+      allowAnonymousOnUnbilledFreeTier: true,
+      todayGlobalServerCalls: 12,
+      todayUserServerCalls: 3
+    });
+    expect(cappedAnon.allowed).toBe(false);
+    if (!cappedAnon.allowed) expect(cappedAnon.reasonCode).toBe("DAILY_USER_QUOTA_REACHED");
+  });
 });

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { compileWorkoutToHevyPlan } from "@reeltorack/compiler";
+import { compileWorkoutToHevyPlan, normalizeExerciseString } from "@reeltorack/compiler";
 import {
   convertFetchedRoutineToPutBody,
   HevyCustomLimitExceededError,
@@ -123,6 +123,8 @@ export async function POST(req: NextRequest) {
         routineId: fakeRoutineId,
         routineTitle: sandboxPlan.hevyPostRoutinePayload.routine.title,
         folderTitle: BRAND.hevyDefaultFolderTitle,
+        createdExercises: sandboxPlan.hevyCustomExercisePayloads.map((c) => c.exercise.title),
+        reusedExercises: [],
         mintedCustomExercises: sandboxPlan.hevyCustomExercisePayloads.map((c) => c.exercise.title),
         autoFallbackTriggered: false,
         backupSnapshot,
@@ -162,17 +164,47 @@ export async function POST(req: NextRequest) {
 
     const mintedCustomTemplateIds: Record<string, string> = {};
     const mintedTitles: string[] = [];
+    const reusedTitles: string[] = [];
     let autoFallbackTriggered = false;
 
     for (const slot of plan.slots) {
       if (slot.resolution !== "CUSTOM_MINT" || !slot.customDraft) continue;
-      const key = slot.customDraft.exercise.title.trim().toLowerCase();
+      const draftTitle = slot.customDraft.exercise.title.trim();
+      const key = draftTitle.toLowerCase();
       if (mintedCustomTemplateIds[key]) continue;
+
+      // Idempotent check: reuse an already-created custom/native template with the same normalized title
+      const normDraft = normalizeExerciseString(draftTitle);
+      const existingMatch = liveTemplates.find((t) => {
+        if (normalizeExerciseString(t.title) !== normDraft) return false;
+        if (
+          draftTitle.toLowerCase().includes("around the world") &&
+          t.primary_muscle_group === "chest" &&
+          slot.customDraft?.exercise.muscle_group !== "chest"
+        ) {
+          return false;
+        }
+        return true;
+      });
+      if (existingMatch) {
+        mintedCustomTemplateIds[key] = existingMatch.id;
+        reusedTitles.push(existingMatch.title);
+        continue;
+      }
 
       try {
         const newId = await resolved.client.createCustomExercise(slot.customDraft);
         mintedCustomTemplateIds[key] = newId;
-        mintedTitles.push(slot.customDraft.exercise.title);
+        mintedTitles.push(draftTitle);
+        liveTemplates.push({
+          id: newId,
+          title: draftTitle,
+          type: slot.customDraft.exercise.exercise_type,
+          primary_muscle_group: slot.customDraft.exercise.muscle_group,
+          secondary_muscle_groups: slot.customDraft.exercise.other_muscles ?? [],
+          equipment: slot.customDraft.exercise.equipment_category,
+          is_custom: true
+        });
       } catch (err) {
         if (err instanceof HevyCustomLimitExceededError) {
           autoFallbackTriggered = true;
@@ -222,6 +254,12 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           { error: `Target Hevy routine ${resolvedTargetId} could not be found.` },
           { status: 404 }
+        );
+      }
+      if (existingTarget.title.trim().toLowerCase() === "all") {
+        return NextResponse.json(
+          { error: 'Routine "All" is protected from modification.' },
+          { status: 403 }
         );
       }
 
@@ -318,6 +356,16 @@ export async function POST(req: NextRequest) {
       // REPLACE MODE: Back up the existing Hevy routine BEFORE overwriting via PUT /v1/routines/{id}
       const currentRoutines = await resolved.client.listRoutines(2);
       const existingToBackup = currentRoutines.find((r) => r.id === resolvedTargetId);
+      if (
+        existingToBackup &&
+        (existingToBackup.title.trim().toLowerCase() === "all" ||
+          existingToBackup.exercises.length >= 25)
+      ) {
+        return NextResponse.json(
+          { error: `Routine "${existingToBackup.title}" is protected from slot replacement.` },
+          { status: 403 }
+        );
+      }
       const previousPutBody = existingToBackup
         ? convertFetchedRoutineToPutBody(existingToBackup)
         : PutRoutinesRequestSchema.parse({
@@ -425,6 +473,11 @@ export async function POST(req: NextRequest) {
       updatedAtIso: nowIso
     });
 
+    const newExSuffix =
+      mintedTitles.length > 0
+        ? ` · ${mintedTitles.length} new exercise${mintedTitles.length === 1 ? "" : "s"}`
+        : "";
+
     return NextResponse.json({
       ok: true,
       mode: "live_hevy",
@@ -433,17 +486,20 @@ export async function POST(req: NextRequest) {
       routineId: targetRoutineId,
       routineTitle: targetRoutineTitle,
       folderTitle: resolvedFolderLabel,
+      createdExercises: mintedTitles,
+      reusedExercises: reusedTitles,
       mintedCustomExercises: mintedTitles,
       autoFallbackTriggered,
       backupSnapshot,
       hevyDeepLink: BRAND.hevyDeepLinkUri,
       message:
-        appendedSummary ??
-        (resolvedTargetId
-          ? `Replaced routine slot in Hevy ("${targetRoutineTitle}") & saved 1-Tap Undo backup of the previous routine — Open Hevy to Train!`
-          : autoFallbackTriggered
-            ? `Saved "${targetRoutineTitle}" in Hevy (${resolvedFolderLabel})! (7-custom-exercise limit reached — mapped extra lift to closest library exercise + note.)`
-            : `Saved "${targetRoutineTitle}" in Hevy (${resolvedFolderLabel}) — Open Hevy to Train!`)
+        appendedSummary
+          ? `${appendedSummary}${newExSuffix}`
+          : resolvedTargetId
+            ? `Saved "${targetRoutineTitle}"${newExSuffix} (1-Tap Undo ready).`
+            : autoFallbackTriggered
+              ? `Saved "${targetRoutineTitle}" in Hevy (${resolvedFolderLabel})${newExSuffix} (7-custom limit reached — mapped extra lift to closest Hevy exercise).`
+              : `Saved "${targetRoutineTitle}"${newExSuffix}.`
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to sync routine to Hevy.";

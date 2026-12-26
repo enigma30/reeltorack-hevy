@@ -98,13 +98,44 @@ export async function fetchYoutubePublicMetadata(
       signal: controller.signal
     });
     if (res.ok) {
-      const html = (await res.text()).slice(0, 260_000);
+      const html = (await res.text()).slice(0, 320_000);
       const m = html.match(/"shortDescription":"((?:\\.|[^"])*)"/);
       if (m?.[1]) {
         try {
           shortDescription = JSON.parse(`"${m[1]}"`) as string;
         } catch {
           shortDescription = m[1].slice(0, 600);
+        }
+      }
+      // Also extract YouTube chapter titles (macroMarkersListItemRenderer) and public caption track XML when present
+      const chapterTitles: string[] = [];
+      const chapRegex = /"macroMarkersListItemRenderer":\{"title":\{"simpleText":"((?:\\.|[^"])*)"/g;
+      let cm: RegExpExecArray | null;
+      while ((cm = chapRegex.exec(html)) !== null && chapterTitles.length < 14) {
+        if (cm[1]) chapterTitles.push(cm[1]);
+      }
+      if (chapterTitles.length > 0) {
+        shortDescription = `${shortDescription}\n${chapterTitles.join("\n")}`.trim();
+      }
+      const capMatch = html.match(/"captionTracks":\[\{"baseUrl":"((?:\\.|[^"])*)"/);
+      if (capMatch?.[1] && shortDescription.length < 120) {
+        try {
+          const capUrl = JSON.parse(`"${capMatch[1]}"`) as string;
+          const capRes = await fetchImpl(capUrl, { signal: controller.signal });
+          if (capRes.ok) {
+            const xml = (await capRes.text()).slice(0, 45_000);
+            const spoken = Array.from(xml.matchAll(/<text[^>]*>([^<]+)<\/text>/g))
+              .map((x) => x[1] ?? "")
+              .join(" ")
+              .replace(/&#39;/g, "'")
+              .replace(/&quot;/g, '"')
+              .slice(0, 1200);
+            if (spoken) {
+              shortDescription = `${shortDescription}\n${spoken}`.trim();
+            }
+          }
+        } catch {
+          // Ignore caption track fetch failure
         }
       }
     }
@@ -1119,6 +1150,7 @@ function buildMovementFromSegment(segment: string, orderIndex: number): Extracte
       repRange: sr.durationSeconds ? null : sr.repRange,
       durationSeconds: sr.durationSeconds,
       prescribedLoad: sr.prescribedLoad,
+      confidence: 0.7,
       coachingCue: "Controlled eccentric, full range of motion, consistent tempo."
     };
   }

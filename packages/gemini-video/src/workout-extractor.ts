@@ -14,8 +14,10 @@ Watch the workout video (both visual movement frames, equipment/cable setup, gri
 Rules:
 1. Preserve distinct biomechanical exercise names (e.g., "Katana Cable Tricep Extension", "Bayesian Cable Curl", "Meadows Row", "Pendulum Squat", "DB Bear Complex") in rawName while adding standard synonyms in canonicalAliases.
 2. If an exercise chains multiple distinct lifts in each rep (e.g., "Deadlift -> Hang Clean -> Push Press"), set isChainedComplex=true and populate complexPhases (marking the weakest lift like Overhead Press with isStrengthBottleneck=true).
-3. Map requiredEquipmentCategory strictly to one of: none, barbell, dumbbell, kettlebell, machine, plate, resistance_band, suspension, other (use "machine" for cable machines and Smith machines).
-4. Record timestampStartSec (in integer seconds from 0) where each exercise demonstration begins, and write a concise, actionable coachingCue (max 200 chars: setup angle, grip, tempo/pause, RIR).`;
+3. If two or more exercises are performed back-to-back as a superset or circuit, assign them the same integer supersetGroup (1, 2, ...); otherwise set supersetGroup to null.
+4. Set confidence between 0.0 and 1.0 (use < 0.75 when sets, reps, or exact equipment had to be inferred rather than shown/stated).
+5. Map requiredEquipmentCategory strictly to one of: none, barbell, dumbbell, kettlebell, machine, plate, resistance_band, suspension, other (use "machine" for cable machines and Smith machines).
+6. Record timestampStartSec (in integer seconds from 0) where each exercise demonstration begins, and write a concise, actionable coachingCue (max 200 chars: setup angle, grip, tempo/pause, RIR).`;
 
 export const WORKOUT_EXTRACT_JSON_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -174,6 +176,7 @@ export const WORKOUT_EXTRACT_JSON_SCHEMA: Record<string, unknown> = {
           repStart: { type: "integer", nullable: true },
           repEnd: { type: "integer", nullable: true },
           durationSeconds: { type: "integer", nullable: true },
+          confidence: { type: "number" },
           coachingCue: { type: "string" }
         }
       }
@@ -246,6 +249,10 @@ function sanitizeAndParseExtract(
       repRange,
       durationSeconds: typeof m.durationSeconds === "number" ? Math.round(m.durationSeconds) : null,
       prescribedLoad: null,
+      confidence:
+        typeof m.confidence === "number" && Number.isFinite(m.confidence)
+          ? Math.min(1, Math.max(0.1, Number(m.confidence.toFixed(2))))
+          : 0.9,
       coachingCue: String(m.coachingCue ?? "").slice(0, 260)
     };
   });
@@ -403,5 +410,63 @@ export async function extractWorkoutFromVideoFile(params: {
     if (uploaded.name) {
       await client.files.delete({ name: uploaded.name }).catch(() => undefined);
     }
+  }
+}
+
+export async function validateGeminiApiKeyLive(
+  apiKey: string,
+  options?: { model?: string; clientOverride?: GoogleGenAI }
+): Promise<{
+  ok: boolean;
+  status: "ok" | "invalid" | "quota";
+  model: string;
+  message: string;
+}> {
+  const trimmed = apiKey.trim();
+  const model =
+    options?.model?.trim() ||
+    process.env.GEMINI_MODEL_DEFAULT?.trim() ||
+    DEFAULT_GEMINI_VIDEO_MODEL;
+  if (trimmed.length < 20) {
+    return {
+      ok: false,
+      status: "invalid",
+      model,
+      message: "Enter a valid Google AI Studio key (starts with AIza...)."
+    };
+  }
+
+  try {
+    const client = options?.clientOverride ?? new GoogleGenAI({ apiKey: trimmed });
+    await client.interactions.create({
+      model,
+      input: "Reply OK",
+      generation_config: {
+        max_output_tokens: 16,
+        thinking_level: "low"
+      }
+    });
+    return {
+      ok: true,
+      status: "ok",
+      model,
+      message: "Key works"
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err ?? "");
+    if (/\b(402|429|quota|rate[_\s-]?limit|resource_exhausted|credits|billing)\b/i.test(msg)) {
+      return {
+        ok: false,
+        status: "quota",
+        model,
+        message: "Key recognized, but its current free quota or billing limit is reached."
+      };
+    }
+    return {
+      ok: false,
+      status: "invalid",
+      model,
+      message: "Key was rejected by Google AI Studio — double-check and try again."
+    };
   }
 }

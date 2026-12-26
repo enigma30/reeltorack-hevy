@@ -18,6 +18,7 @@ export interface CostShieldCheckInput {
   userByokGeminiKey?: string | null;
   providedAccessCode?: string | null;
   authenticatedHevyUserId?: string | null;
+  allowAnonymousOnUnbilledFreeTier?: boolean;
   todayGlobalServerCalls: number;
   todayUserServerCalls: number;
   uploadSizeBytes?: number | null;
@@ -108,8 +109,8 @@ export function evaluateCostShield(
     };
   }
 
-  // Layer 3c: Anonymous visitors must connect Hevy OAuth (or use BYOK / Sample Clips).
-  if (!input.authenticatedHevyUserId) {
+  // Layer 3c: Anonymous visitors must connect Hevy OAuth (unless unbilled $0 free-tier pool is active).
+  if (!input.authenticatedHevyUserId && !input.allowAnonymousOnUnbilledFreeTier) {
     return {
       allowed: false,
       reasonCode: "AUTH_OR_BYOK_REQUIRED",

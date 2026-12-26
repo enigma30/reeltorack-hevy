@@ -2,13 +2,25 @@ import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { GET as healthGet } from "../src/app/api/health/route.js";
+import { GET as samplesGet } from "../src/app/api/samples/route.js";
+import { POST as validateKeyPost } from "../src/app/api/gemini/validate-key/route.js";
+import { POST as draftPost } from "../src/app/api/drafts/[id]/route.js";
 import { POST as videoExtractPost } from "../src/app/api/video/extract/route.js";
 import { POST as gymScanPost } from "../src/app/api/gyms/scan/route.js";
 import { POST as compilePost } from "../src/app/api/routines/compile/route.js";
+import { POST as routinePlanPost } from "../src/app/api/routines/plan/route.js";
+import { POST as routineSyncPost } from "../src/app/api/hevy/routines/sync/route.js";
 import { GET as oauthStartGet } from "../src/app/api/hevy/oauth/start/route.js";
 import { POST as webhookPost } from "../src/app/api/hevy/webhook/route.js";
-import { GET as shareTargetGet } from "../src/app/share-target/route.js";
+import { GET as shareTargetGet, POST as shareTargetPost } from "../src/app/share-target/route.js";
+import {
+  markFreePoolCooldown,
+  resetFreePoolCooldownForTests,
+  resolveGeminiKey
+} from "../src/lib/gemini-key.js";
+import { saveEphemeralShareDraft } from "../src/lib/share-drafts.js";
 import { sanitizeMobileRedirectUri, verifySignedOAuthState } from "../src/lib/server-env.js";
+import { PUBLIC_YOUTUBE_SAMPLES } from "@reeltorack/gemini-video";
 import { getGymPresetById } from "@reeltorack/shared";
 
 describe("@reeltorack/web API Route Integration Suite", () => {
@@ -222,5 +234,257 @@ describe("@reeltorack/web API Route Integration Suite", () => {
     });
     const junkRes = await videoExtractPost(junkReq);
     expect(junkRes.status).toBe(422);
+  });
+
+  it("resolves BYOK vs unbilled Free Pool Gemini keys and enforces 10-minute 429 cooldown", () => {
+    const prevFree = process.env.GEMINI_FREE_TIER_KEY;
+    const prevLegacy = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_FREE_TIER_KEY = "AIzaSyFreeTierPoolServerKey123456";
+    delete process.env.GEMINI_API_KEY;
+    resetFreePoolCooldownForTests();
+    try {
+      // Default -> free_pool
+      const poolReq = new NextRequest("http://localhost:3000/api/video/extract", {
+        method: "POST"
+      });
+      const r1 = resolveGeminiKey(poolReq);
+      expect(r1.source).toBe("free_pool");
+      expect(r1.key).toBe("AIzaSyFreeTierPoolServerKey123456");
+
+      // Explicit Off -> none
+      const offReq = new NextRequest("http://localhost:3000/api/video/extract", {
+        method: "POST",
+        headers: { "x-gemini-mode": "off" }
+      });
+      expect(resolveGeminiKey(offReq).source).toBe("none");
+
+      // Free pool 429 cooldown -> blocks free_pool but still allows user_key BYOK!
+      markFreePoolCooldown();
+      const cooled = resolveGeminiKey(poolReq);
+      expect(cooled.source).toBe("none");
+      expect(cooled.poolCooldownActive).toBe(true);
+
+      const byokReq = new NextRequest("http://localhost:3000/api/video/extract", {
+        method: "POST",
+        headers: {
+          "x-gemini-mode": "mine",
+          "x-gemini-key": "AIzaSyUserPersonalStudioKey987654"
+        }
+      });
+      const rByok = resolveGeminiKey(byokReq);
+      expect(rByok.source).toBe("user_key");
+      expect(rByok.key).toBe("AIzaSyUserPersonalStudioKey987654");
+    } finally {
+      resetFreePoolCooldownForTests();
+      if (prevFree !== undefined) process.env.GEMINI_FREE_TIER_KEY = prevFree;
+      else delete process.env.GEMINI_FREE_TIER_KEY;
+      if (prevLegacy !== undefined) process.env.GEMINI_API_KEY = prevLegacy;
+    }
+  });
+
+  it("GET /api/samples and POST /api/video/extract serve real pre-parsed YouTube sample chips from cache with aiSource='sample_cache'", async () => {
+    const listRes = await samplesGet();
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as {
+      samples: Array<{ id: string; youtubeUrl: string }>;
+    };
+    expect(listJson.samples).toHaveLength(3);
+
+    const hotel = getGymPresetById("hotel-50lb-10stack");
+    const chipReq = new NextRequest("http://localhost:3000/api/video/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sampleId: "sample-yt-bb-complex",
+        gymProfile: hotel
+      })
+    });
+    const chipRes = await videoExtractPost(chipReq);
+    expect(chipRes.status).toBe(200);
+    const chipJson = (await chipRes.json()) as {
+      cached: boolean;
+      aiSource: string;
+      plan: { slots: Array<{ finalDisplayName: string }> };
+    };
+    expect(chipJson.cached).toBe(true);
+    expect(chipJson.aiSource).toBe("sample_cache");
+
+    // Pasting the real YouTube URL directly also hits sample_cache with 0 Gemini tokens!
+    const urlReq = new NextRequest("http://localhost:3000/api/video/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: "https://youtu.be/awB4-B9zlqc",
+        gymProfile: hotel
+      })
+    });
+    const urlRes = await videoExtractPost(urlReq);
+    expect(urlRes.status).toBe(200);
+    const urlJson = (await urlRes.json()) as { cached: boolean; aiSource: string };
+    expect(urlJson.cached).toBe(true);
+    expect(urlJson.aiSource).toBe("sample_cache");
+  });
+
+  it("POST /api/gemini/validate-key rejects malformed short keys without hitting network", async () => {
+    const req = new NextRequest("http://localhost:3000/api/gemini/validate-key", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ apiKey: "too-short" })
+    });
+    const res = await validateKeyPost(req);
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { ok: boolean; status: string };
+    expect(json.ok).toBe(false);
+    expect(json.status).toBe("invalid");
+  });
+
+  it("POST /api/video/extract multipart upload fails fast (422) without an AI key and rescues via captionHint when provided", async () => {
+    const rawClip = new File([new Uint8Array([0, 1, 2, 3])], "reel.mp4", {
+      type: "video/mp4"
+    });
+    const noKeyForm = new FormData();
+    noKeyForm.append("file", rawClip);
+    const noKeyReq = new NextRequest("http://localhost:3000/api/video/extract", {
+      method: "POST",
+      headers: { "x-gemini-mode": "off" },
+      body: noKeyForm
+    });
+    const noKeyRes = await videoExtractPost(noKeyReq);
+    expect(noKeyRes.status).toBe(422);
+    const noKeyJson = (await noKeyRes.json()) as { reasonCode: string };
+    expect(noKeyJson.reasonCode).toBe("GEMINI_KEY_REQUIRED");
+
+    // With captionHint -> parses deterministically at $0 with aiSource="parsed_text"
+    const captionForm = new FormData();
+    captionForm.append("file", rawClip);
+    captionForm.append("captionHint", "Incline DB Press 3x10\nPlank 3x60s");
+    const captionReq = new NextRequest("http://localhost:3000/api/video/extract", {
+      method: "POST",
+      headers: { "x-gemini-mode": "off" },
+      body: captionForm
+    });
+    const captionRes = await videoExtractPost(captionReq);
+    expect(captionRes.status).toBe(200);
+    const captionJson = (await captionRes.json()) as { aiSource: string; status: string };
+    expect(captionJson.status).toBe("READY");
+    expect(captionJson.aiSource).toBe("parsed_text");
+  });
+
+  it("POST /api/hevy/routines/sync protects 'All' routine and deduplicates custom exercises idempotently", async () => {
+    const prevDevKey = process.env.HEVY_DEV_API_KEY;
+    delete process.env.HEVY_DEV_API_KEY;
+    try {
+      const syncReq = new NextRequest("http://localhost:3000/api/hevy/routines/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          extract: PUBLIC_YOUTUBE_SAMPLES[1]!.extract,
+          gymProfile: getGymPresetById("hotel-50lb-10stack")
+        })
+      });
+      const res = await routineSyncPost(syncReq);
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as {
+        createdExercises: string[];
+        reusedExercises: string[];
+      };
+      expect(json.createdExercises).toContain("Katana Cable Tricep Extension");
+      expect(Array.isArray(json.reusedExercises)).toBe(true);
+    } finally {
+      if (prevDevKey !== undefined) process.env.HEVY_DEV_API_KEY = prevDevKey;
+    }
+  });
+
+  it("POST /api/gyms/scan validates multi-photo limits (<=6) and requires active AI key", async () => {
+    const tooManyReq = new NextRequest("http://localhost:3000/api/gyms/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        photos: Array.from({ length: 7 }, () => ({ base64Data: "dGVzdA==" })),
+        previewOnly: true
+      })
+    });
+    expect((await gymScanPost(tooManyReq)).status).toBe(400);
+
+    const noKeyReq = new NextRequest("http://localhost:3000/api/gyms/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-gemini-mode": "off" },
+      body: JSON.stringify({
+        photos: [{ base64Data: "dGVzdA==" }],
+        previewOnly: true
+      })
+    });
+    const noKeyRes = await gymScanPost(noKeyReq);
+    expect(noKeyRes.status).toBe(503);
+    const noKeyJson = (await noKeyRes.json()) as { reasonCode: string };
+    expect(noKeyJson.reasonCode).toBe("GEMINI_KEY_REQUIRED");
+  });
+
+  it("POST /api/routines/plan and POST /api/hevy/routines/sync return aiSource and createdExercises", async () => {
+    const planReq = new NextRequest("http://localhost:3000/api/routines/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        gymProfile: getGymPresetById("commercial-full"),
+        focus: "push",
+        durationMinutes: 45
+      })
+    });
+    const planRes = await routinePlanPost(planReq);
+    expect(planRes.status).toBe(200);
+    const planJson = (await planRes.json()) as { aiSource: string; extract: unknown };
+    expect(planJson.aiSource).toBe("parsed_text");
+
+    const syncReq = new NextRequest("http://localhost:3000/api/hevy/routines/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        extract: PUBLIC_YOUTUBE_SAMPLES[0]!.extract,
+        gymProfile: getGymPresetById("commercial-full")
+      })
+    });
+    const syncRes = await routineSyncPost(syncReq);
+    expect(syncRes.status).toBe(200);
+    const syncJson = (await syncRes.json()) as {
+      ok: boolean;
+      createdExercises: string[];
+    };
+    expect(syncJson.ok).toBe(true);
+    expect(syncJson.createdExercises).toContain("BB DL -> H.Clean -> OHP");
+  });
+
+  it("POST /share-target and POST /api/drafts/[id] handle ephemeral PWA share drafts cleanly", async () => {
+    const draftId = saveEphemeralShareDraft(PUBLIC_YOUTUBE_SAMPLES[2]!.extract, "free_pool");
+    const consumeReq = new NextRequest(`http://localhost:3000/api/drafts/${draftId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gymProfile: getGymPresetById("commercial-full") })
+    });
+    const consumeRes = await draftPost(consumeReq, {
+      params: Promise.resolve({ id: draftId })
+    });
+    expect(consumeRes.status).toBe(200);
+    const consumedJson = (await consumeRes.json()) as { status: string; aiSource: string };
+    expect(consumedJson.status).toBe("READY");
+    expect(consumedJson.aiSource).toBe("free_pool");
+
+    // Second read returns 404 (one-time ephemeral draft)
+    const secondRes = await draftPost(consumeReq, {
+      params: Promise.resolve({ id: draftId })
+    });
+    expect(secondRes.status).toBe(404);
+
+    // Multipart POST /share-target with shared URL redirects 303 to /?sharedUrl=...
+    const form = new FormData();
+    form.append("text", "Try this https://www.youtube.com/watch?v=DxghLH1-ajQ");
+    const postShareReq = new NextRequest("https://reeltorack-hevy.run.app/share-target", {
+      method: "POST",
+      body: form
+    });
+    const postShareRes = await shareTargetPost(postShareReq);
+    expect(postShareRes.status).toBe(303);
+    expect(postShareRes.headers.get("location")).toBe(
+      "https://reeltorack-hevy.run.app/?sharedUrl=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DDxghLH1-ajQ"
+    );
   });
 });

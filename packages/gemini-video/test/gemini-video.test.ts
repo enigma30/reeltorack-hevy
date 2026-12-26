@@ -4,9 +4,15 @@ import {
   DEMO_SCANNED_HOTEL_GYM,
   extractWorkoutFromTextDeterministic,
   extractWorkoutFromYoutubeUrl,
+  getPublicYoutubeSampleById,
+  getPublicYoutubeSampleByUrl,
   getSampleWorkoutScenarioById,
+  NotAGymEnvironmentError,
   parseWorkoutVideoUrl,
-  SAMPLE_WORKOUT_SCENARIOS
+  PUBLIC_YOUTUBE_SAMPLES,
+  SAMPLE_WORKOUT_SCENARIOS,
+  scanGymPhotosToProfile,
+  validateGeminiApiKeyLive
 } from "../src/index.js";
 
 describe("@reeltorack/gemini-video URL parser, Interactions extractor & Sample Workout fixtures", () => {
@@ -165,5 +171,150 @@ describe("@reeltorack/gemini-video URL parser, Interactions extractor & Sample W
         allowGenericFallback: false
       })
     ).toThrow(/No workout exercises detected/);
+  });
+
+  it("ships 3 real pre-parsed public YouTube sample chips addressable by ID and normalized URL", () => {
+    expect(PUBLIC_YOUTUBE_SAMPLES).toHaveLength(3);
+    const complexSample = getPublicYoutubeSampleById("sample-yt-bb-complex");
+    expect(complexSample?.extract.movements[0]?.isChainedComplex).toBe(true);
+    expect(
+      getPublicYoutubeSampleByUrl("https://youtu.be/DxghLH1-ajQ?si=share123")?.id
+    ).toBe("sample-yt-bb-complex");
+    expect(
+      getPublicYoutubeSampleByUrl("https://www.youtube.com/watch?v=N4mMVG8S5Kg")?.id
+    ).toBe("sample-yt-kb-orbit");
+  });
+
+  it("rejects non-gym bedroom photos via NotAGymEnvironmentError and inventories valid multi-photo gym scans", async () => {
+    const bedroomMock = {
+      interactions: {
+        create: async () => ({
+          output_text: JSON.stringify({
+            isGymEnvironment: false,
+            rejectionReason: "Photo shows a bedroom desk and bed with no fitness equipment.",
+            availableCategories: ["none"],
+            specificHardware: {
+              barbell_olympic: false,
+              ez_curl_bar: false,
+              trap_bar: false,
+              smith_machine: false,
+              dual_adjustable_cable: false,
+              lat_pulldown_station: false,
+              seated_row_cable: false,
+              leg_press: false,
+              hack_or_pendulum_squat: false,
+              leg_extension_curl: false,
+              pec_deck_fly: false,
+              pullup_bar: false,
+              dip_bars: false,
+              adjustable_bench: false
+            },
+            increments: {
+              dumbbellMax: 0,
+              dumbbellStep: 5,
+              cableStackStep: 10,
+              cableHasAddOnMicroWeight: false,
+              barbellMinPlatePair: 5,
+              machineStackStep: 10
+            },
+            scanNotes: []
+          })
+        })
+      }
+    } as unknown as GoogleGenAI;
+
+    await expect(
+      scanGymPhotosToProfile({
+        apiKey: "AIzaSyTestKey123456789012345",
+        photos: [{ base64Data: "dGVzdA==", mimeType: "image/jpeg" }],
+        clientOverride: bedroomMock
+      })
+    ).rejects.toBeInstanceOf(NotAGymEnvironmentError);
+
+    const validHotelMock = {
+      interactions: {
+        create: async () => ({
+          output_text: JSON.stringify({
+            isGymEnvironment: true,
+            detectedGymLabel: "Hotel Fitness Room",
+            availableCategories: ["none", "dumbbell", "machine"],
+            specificHardware: {
+              barbell_olympic: false,
+              ez_curl_bar: false,
+              trap_bar: false,
+              smith_machine: false,
+              dual_adjustable_cable: true,
+              lat_pulldown_station: false,
+              seated_row_cable: false,
+              leg_press: false,
+              hack_or_pendulum_squat: false,
+              leg_extension_curl: false,
+              pec_deck_fly: false,
+              pullup_bar: true,
+              dip_bars: false,
+              adjustable_bench: true
+            },
+            detectedConfidences: {
+              dumbbell: 0.96,
+              dual_adjustable_cable: 0.91,
+              pullup_bar: 0.85,
+              adjustable_bench: 0.68
+            },
+            increments: {
+              dumbbellMax: 50,
+              dumbbellStep: 5,
+              cableStackStep: 10,
+              cableHasAddOnMicroWeight: false,
+              barbellMinPlatePair: 5,
+              machineStackStep: 10
+            },
+            scanNotes: ["Dumbbells up to 50 lb and dual cable pulley."]
+          })
+        })
+      }
+    } as unknown as GoogleGenAI;
+
+    const scanned = await scanGymPhotosToProfile({
+      apiKey: "AIzaSyTestKey123456789012345",
+      photos: [
+        { base64Data: "data:image/jpeg;base64,dGVzdDE=", mimeType: "image/jpeg" },
+        { base64Data: "dGVzdDI=", mimeType: "image/jpeg" }
+      ],
+      gymName: "Hotel Gym",
+      unitSystem: "lb",
+      clientOverride: validHotelMock
+    });
+    expect(scanned.foundCount).toBe(4);
+    expect(scanned.gym.increments.dumbbellMax).toBe(50);
+    expect(scanned.detectedConfidences.adjustable_bench).toBe(0.68);
+    expect(scanned.missingLabels).toContain("EZ-Bar");
+    expect(scanned.missingLabels).toContain("Leg Press");
+  });
+
+  it("validates user BYOK Gemini API keys across ok, invalid, and quota states", async () => {
+    const shortRes = await validateGeminiApiKeyLive("short");
+    expect(shortRes.status).toBe("invalid");
+
+    const okClient = {
+      interactions: { create: async () => ({ output_text: "OK" }) }
+    } as unknown as GoogleGenAI;
+    const okRes = await validateGeminiApiKeyLive("AIzaSyValidUserKey1234567890", {
+      clientOverride: okClient
+    });
+    expect(okRes.ok).toBe(true);
+    expect(okRes.status).toBe("ok");
+
+    const quotaClient = {
+      interactions: {
+        create: async () => {
+          throw new Error("429 RESOURCE_EXHAUSTED: Quota exceeded");
+        }
+      }
+    } as unknown as GoogleGenAI;
+    const quotaRes = await validateGeminiApiKeyLive("AIzaSyQuotaUserKey1234567890", {
+      clientOverride: quotaClient
+    });
+    expect(quotaRes.ok).toBe(false);
+    expect(quotaRes.status).toBe("quota");
   });
 });

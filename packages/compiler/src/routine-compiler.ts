@@ -360,6 +360,14 @@ export function compileWorkoutToHevyPlan(
       finalDisplayName,
       resolution,
       matchScore: match.score,
+      confidence: adaptedMovement.confidence ?? 0.9,
+      lowConfidenceReview:
+        (adaptedMovement.confidence ?? 0.9) < 0.75 ||
+        (resolution === "NATIVE_MATCH" && match.score < 0.86),
+      reusesExistingCustom: Boolean(resolvedNativeTemplate?.is_custom),
+      isChainedComplex: Boolean(adaptedMovement.isChainedComplex),
+      complexPhases: adaptedMovement.complexPhases,
+      supersetGroup: adaptedMovement.supersetGroup ?? null,
       matchedTemplate: resolution === "NATIVE_MATCH" ? resolvedNativeTemplate : null,
       fallbackNativeTemplate:
         resolution === "NATIVE_FALLBACK" ? resolvedNativeTemplate : match.fallbackNativeTemplate,

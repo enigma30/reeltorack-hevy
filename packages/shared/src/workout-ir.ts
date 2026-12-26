@@ -62,6 +62,15 @@ export const ComplexPhaseSchema = z.object({
   isStrengthBottleneck: z.boolean()
 });
 
+export const AiSourceSchema = z.enum([
+  "sample_cache",
+  "url_cache",
+  "user_key",
+  "free_pool",
+  "parsed_text"
+]);
+export type AiSource = z.infer<typeof AiSourceSchema>;
+
 export const ExtractedMovementSchema = z.object({
   orderIndex: z.number().int().nonnegative(),
   rawName: z.string().min(2).max(120),
@@ -96,6 +105,7 @@ export const ExtractedMovementSchema = z.object({
     .nullable()
     .optional()
     .default(null),
+  confidence: z.number().min(0).max(1).optional(),
   coachingCue: z.string().max(260).default("")
 });
 export type ExtractedMovement = z.infer<typeof ExtractedMovementSchema>;
@@ -154,6 +164,12 @@ export const CompiledExerciseSlotSchema = z.object({
   finalDisplayName: z.string(),
   resolution: z.enum(["NATIVE_MATCH", "CUSTOM_MINT", "NATIVE_FALLBACK"]),
   matchScore: z.number().min(0).max(1),
+  confidence: z.number().min(0).max(1).default(0.9),
+  lowConfidenceReview: z.boolean().default(false),
+  reusesExistingCustom: z.boolean().default(false),
+  isChainedComplex: z.boolean().default(false),
+  complexPhases: z.array(ComplexPhaseSchema).optional(),
+  supersetGroup: z.number().int().nullable().default(null),
   matchedTemplate: HevyExerciseTemplateSchema.nullable(),
   fallbackNativeTemplate: HevyExerciseTemplateSchema.nullable(),
   customDraft: CreateCustomExerciseRequestSchema.nullable(),

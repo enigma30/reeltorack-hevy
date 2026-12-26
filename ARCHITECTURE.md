@@ -35,14 +35,18 @@ reeltorack-hevy/
 │       │   └── icon.svg
 │       └── src/
 │           ├── app/
-│           │   ├── page.tsx                         # 3-Surface Studio UI (Reel->Routine, My Gyms, Progression)
-│           │   ├── share-target/route.ts            # PWA Share Sheet receiver
+│           │   ├── page.tsx                         # 3-Tab Studio UI (Import · Routines · Gym + ⚙ Settings)
+│           │   ├── share-target/route.ts            # PWA Share Sheet receiver (GET links + POST multipart video/*)
 │           │   └── api/
-│           │       ├── health/route.ts              # Cloud Run readiness check
+│           │       ├── health/route.ts              # Cloud Run readiness & free-pool status check
 │           │       ├── session/route.ts             # OAuth session, Cost-Shield counters & user state
-│           │       ├── video/extract/route.ts       # Cached + Quota-Guarded video->WorkoutBlueprint extraction
-│           │       ├── gyms/scan/route.ts           # 15s Gym Video -> GymProfile extraction
+│           │       ├── samples/route.ts             # Pre-parsed real public YouTube sample chip index
+│           │       ├── drafts/[id]/route.ts         # Ephemeral one-time PWA shared video draft consumer
+│           │       ├── gemini/validate-key/route.ts # Live client BYOK Google AI Studio key check
+│           │       ├── video/extract/route.ts       # Cached + Dual-Key (BYOK / Free Pool / Text) video->Rack Sheet
+│           │       ├── gyms/scan/route.ts           # Multi-photo (<=6) & video GymProfile scanner (422 non-gym guard)
 │           │       ├── routines/compile/route.ts    # Deterministic re-compile (<10ms, $0) on GymProfile/toggle changes
+│           │       ├── routines/plan/route.ts       # Deterministic gym-tailored split routine builder
 │           │       ├── hevy/oauth/start/route.ts    # CSRF state cookie + redirect to hevy.com/oauth/authorize
 │           │       ├── hevy/oauth/callback/route.ts # Code exchange at hevy.com/api/token -> rtr_hevy_tokens
 │           │       ├── hevy/oauth/disconnect/route.ts
@@ -109,9 +113,9 @@ All server-side persistence uses Cloud Firestore in `gen-lang-client-0724125144`
 
 To prevent unexpected Gemini API or Cloud Run charges during public traffic spikes:
 
-1. **Layer 1 — Unbilled Free-Tier Key Option (or Hard GCP API Quota Cap):** Supports running `GEMINI_API_KEY` from an unbilled Google AI Studio project (`$0.00` ceiling) or hard daily request quotas in GCP IAM Quotas.
-2. **Layer 2 — Global URL Deduplication Cache (`rtr_video_cache/{sha256}`):** Normalized YouTube URLs extracted once serve all subsequent users in `<50ms` at `0` Gemini tokens while re-compiling deterministically for each user's custom `GymProfile`.
-3. **Layer 3 — OAuth-Gated Live Extraction + 1-Click BYOK:** Anonymous visitors can explore the 3 pre-loaded Sample Workouts & Gym Re-Compiler at `$0`. Uncached live Gemini calls on the shared server key require an authenticated Hevy OAuth session (or an optional user-supplied BYOK `x-gemini-key` kept strictly in browser `sessionStorage`).
+1. **Layer 1 — Unbilled Free-Tier Key Pool (`GEMINI_FREE_TIER_KEY`, `$0.00` Ceiling) + Automatic 10-Min Cooldown:** Runs the shared community pool on an unbilled Google AI Studio project key (`billingEnabled: False`, `$0.00` hard ceiling) and triggers a 10-minute cooldown automatically on HTTP `429`/`402`, falling back to deterministic chapters/captions/text parsing.
+2. **Layer 2 — Global URL Deduplication Cache (`rtr_video_cache/{sha256}`) + Pre-Parsed Sample Fixtures:** Real public YouTube sample chips and previously extracted YouTube URLs serve in `<50ms` at `0` Gemini tokens while re-compiling deterministically for each user's custom `GymProfile`.
+3. **Layer 3 — Client-Only BYOK (`x-gemini-key`) + Mode Toggle (`My key` · `Free pool` · `Off`):** Users can validate and use their own free Google AI Studio key (kept strictly on-device in `sessionStorage`/opt-in `localStorage` on Web or `SecureStore` on iOS/Android; never stored or logged server-side) or run in `Off` (`$0` deterministic text-only mode).
 4. **Layer 4 — Hard Atomic Circuit Breaker (`@reeltorack/shared` & `@reeltorack/storage`):** Enforces `MAX_DAILY_SERVER_GEMINI_CALLS` (default `150/day`) and `MAX_DAILY_USER_EXTRACTIONS` (default `3/user/day`).
 5. **Layer 5 — Media Size & Duration Bounds:** Shared server pool caps file uploads at `<= 25 MB` and YouTube videos at `<= 20 min` (while BYOK users run on their own key).
 6. **Layer 6 — Hard Cloud Run Container Ceiling:** Deployed with `--min-instances=0 --max-instances=2 --memory=512Mi --cpu=1 --concurrency=40 --timeout=60s --cpu-throttling`.

@@ -235,15 +235,16 @@ export function formatShortCustomExerciseTitle(movement: ExtractedMovement): str
   const rawTrimmed = movement.rawName.trim();
 
   if (movement.isChainedComplex) {
-    // Keep famous short named complexes intact (e.g., "DB Bear Complex")
+    // Keep famous short named complexes or already-shortened prefixed chains intact
     if (
-      rawTrimmed.length <= 26 &&
-      /bear complex|man maker|devil press/i.test(rawTrimmed)
+      (rawTrimmed.length <= 26 && /bear complex|man maker|devil press/i.test(rawTrimmed)) ||
+      (rawTrimmed.length <= 32 && /^(DB|BB|KB)\s+/i.test(rawTrimmed) && /->|→/.test(rawTrimmed))
     ) {
       return rawTrimmed
         .replace(/^dumbbell\b/i, "DB")
         .replace(/^barbell\b/i, "BB")
         .replace(/^kettlebell\b/i, "KB")
+        .replace(/\s*→\s*/g, " -> ")
         .trim();
     }
     if (movement.complexPhases && movement.complexPhases.length >= 2) {

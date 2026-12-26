@@ -55,6 +55,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      aiSource: "parsed_text",
       extract,
       plan,
       agenticSteps: [

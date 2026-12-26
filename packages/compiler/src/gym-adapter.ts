@@ -619,6 +619,39 @@ export function adaptMovementForGym(
   // 6. Missing Olympic Barbell OR Heavy Load Exceeding Hotel Dumbbell Ceiling (<= 50 lb)
   if ((movement.specificHardwareTag === "barbell_olympic" && !hasBb) || dbOverCap) {
     const fallbackCat: HevyEquipmentCategory = hasDb ? "dumbbell" : "none";
+    if (movement.movementPattern === "carry_or_complex" || movement.isChainedComplex) {
+      if (hasDb) {
+        const dbTitle = movement.rawName
+          .replace(/^BB\s+/i, "DB ")
+          .replace(/\bBarbell\b/gi, "DB")
+          .replace(/\bDL\b/, "RDL");
+        const perDbLoad = movement.prescribedLoad
+          ? Math.min(
+              gym.increments.dumbbellMax,
+              Math.max(
+                gym.increments.dumbbellStep * 2,
+                Math.round((movement.prescribedLoad.value * 0.4) / gym.increments.dumbbellStep) *
+                  gym.increments.dumbbellStep
+              )
+            )
+          : Math.min(gym.increments.dumbbellMax, gym.unitSystem === "kg" ? 15 : 35);
+        return cloneWith(
+          {
+            rawName: dbTitle,
+            requiredEquipmentCategory: "dumbbell",
+            specificHardwareTag: "dumbbell",
+            prescribedLoad: { value: perDbLoad, unit: gym.unitSystem },
+            complexPhases: movement.complexPhases?.map((p) => ({
+              ...p,
+              phaseName: p.phaseName.replace(/^Deadlift$/i, "DB RDL")
+            }))
+          },
+          dbOverCap
+            ? `Load exceeds ${gym.increments.dumbbellMax} ${gym.unitSystem} DB cap in ${gym.name}`
+            : `No Olympic Barbell in ${gym.name}`
+        );
+      }
+    }
     if (movement.movementPattern === "hip_dominant") {
       return cloneWith(
         {

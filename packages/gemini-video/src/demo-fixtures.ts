@@ -1,4 +1,5 @@
-import { GymProfile, VideoWorkoutExtract } from "@reeltorack/shared";
+import { GymProfile, VideoWorkoutExtract, VideoWorkoutExtractSchema } from "@reeltorack/shared";
+import { parseWorkoutVideoUrl } from "./url-parser.js";
 
 export interface SampleWorkoutScenario {
   id: string;
@@ -7,6 +8,14 @@ export interface SampleWorkoutScenario {
   subtitle: string;
   recommendedGymPresetId: string;
   agenticStepsPreview: string[];
+  extract: VideoWorkoutExtract;
+}
+
+export interface PublicYoutubeSampleChip {
+  id: string;
+  chipLabel: string;
+  youtubeUrl: string;
+  normalizedUrl: string;
   extract: VideoWorkoutExtract;
 }
 
@@ -25,7 +34,7 @@ export const SAMPLE_WORKOUT_SCENARIOS: readonly SampleWorkoutScenario[] = [
       "04:48 — Drafted Custom Exercise 'Katana Cable Tricep Extension' (machine / triceps)",
       "06:40 — Adapted 'EZ-Bar Skullcrusher' for active gym equipment"
     ],
-    extract: {
+    extract: VideoWorkoutExtractSchema.parse({
       sourcePlatform: "youtube",
       sourceUrl: "https://www.youtube.com/watch?v=science_push_demo",
       videoTitle: "The Ultimate Lengthened-Partials Push & Arm Workout",
@@ -148,7 +157,7 @@ export const SAMPLE_WORKOUT_SCENARIOS: readonly SampleWorkoutScenario[] = [
           coachingCue: "Lower bar behind crown of head so upper arms angle 20 deg back."
         }
       ]
-    }
+    })
   },
   {
     id: "demo-ig-reel-bear-complex",
@@ -163,7 +172,7 @@ export const SAMPLE_WORKOUT_SCENARIOS: readonly SampleWorkoutScenario[] = [
       "00:19 — Matched 'Chest Supported Incline Row (Dumbbell)' → Hevy ID 914F3A96",
       "00:29 — Identified stretched-position 'Bayesian Cable Curl' → Custom Exercise Candidate"
     ],
-    extract: {
+    extract: VideoWorkoutExtractSchema.parse({
       sourcePlatform: "instagram_reel",
       sourceUrl: "https://www.instagram.com/reel/bear_complex_demo/",
       videoTitle: "Full-Body Athletic Bear Complex + Lengthened Pull Reel",
@@ -247,7 +256,7 @@ export const SAMPLE_WORKOUT_SCENARIOS: readonly SampleWorkoutScenario[] = [
           coachingCue: "Step 2 feet forward facing away from stack so elbow starts behind torso."
         }
       ]
-    }
+    })
   },
   {
     id: "demo-youtube-megagym-legs",
@@ -262,7 +271,7 @@ export const SAMPLE_WORKOUT_SCENARIOS: readonly SampleWorkoutScenario[] = [
       "00:05 — Swapped Pendulum Squat → Bulgarian Split Squat (50 lb × 10–15)",
       "00:21 — Swapped 225-lb Barbell RDL → Single Leg Romanian Deadlift (Dumbbell)"
     ],
-    extract: {
+    extract: VideoWorkoutExtractSchema.parse({
       sourcePlatform: "youtube_short",
       sourceUrl: "https://www.youtube.com/watch?v=megagym_legs_demo",
       videoTitle: "4-Move Quad & Hamstring Mega-Gym Destroyer",
@@ -362,7 +371,333 @@ export const SAMPLE_WORKOUT_SCENARIOS: readonly SampleWorkoutScenario[] = [
           coachingCue: "2-second dead pause in the bottom Achilles stretch on every rep."
         }
       ]
-    }
+    })
+  }
+] as const;
+
+/**
+ * Real, public, oEmbed-verified YouTube workout links pre-parsed for 1-tap instant trials
+ * and seeded into URL deduplication cache (0 fabricated videos, $0 repeat cost).
+ */
+export const PUBLIC_YOUTUBE_SAMPLES: readonly PublicYoutubeSampleChip[] = [
+  {
+    id: "sample-yt-bb-complex",
+    chipLabel: "DL → Clean → OHP",
+    youtubeUrl: "https://www.youtube.com/watch?v=DxghLH1-ajQ",
+    normalizedUrl: "https://www.youtube.com/watch?v=DxghLH1-ajQ",
+    extract: VideoWorkoutExtractSchema.parse({
+      sourcePlatform: "youtube",
+      sourceUrl: "https://www.youtube.com/watch?v=DxghLH1-ajQ",
+      videoTitle: "Barbell Complex: Deadlift + Hang Power Clean + Shoulder to Overhead",
+      creatorHandle: "BearFitness",
+      durationSec: 85,
+      processingModeUsed: "static_1fps",
+      routineTitle: "Barbell Complex & Strength",
+      routineSummary:
+        "3-phase unbroken barbell complex paced by Overhead Press, paired with front squats and bent-over rows.",
+      estimatedMinutes: 35,
+      movements: [
+        {
+          orderIndex: 0,
+          rawName: "BB DL → H.Clean → OHP",
+          canonicalAliases: ["Barbell Deadlift Hang Clean Overhead Press Complex"],
+          timestampStartSec: 8,
+          isChainedComplex: true,
+          complexPhases: [
+            { phaseName: "Deadlift", primaryMuscle: "hamstrings", isStrengthBottleneck: false },
+            { phaseName: "Hang Clean", primaryMuscle: "full_body", isStrengthBottleneck: false },
+            { phaseName: "Overhead Press", primaryMuscle: "shoulders", isStrengthBottleneck: true }
+          ],
+          movementPattern: "carry_or_complex",
+          resistanceProfile: "mid_range",
+          exerciseType: "weight_reps",
+          requiredEquipmentCategory: "barbell",
+          specificHardwareTag: "barbell_olympic",
+          primaryMuscle: "full_body",
+          secondaryMuscles: ["shoulders", "hamstrings", "upper_back"],
+          supersetGroup: null,
+          restSeconds: 150,
+          warmupSets: 1,
+          workingSets: 4,
+          repRange: { start: 5, end: 5 },
+          durationSeconds: null,
+          prescribedLoad: { value: 95, unit: "lb" },
+          confidence: 0.96,
+          coachingCue:
+            "1 rep = Deadlift + Hang Power Clean + Shoulder-to-Overhead unbroken; pace load by Overhead Press."
+        },
+        {
+          orderIndex: 1,
+          rawName: "Squat (Barbell)",
+          canonicalAliases: ["Front Squat", "Barbell Squat"],
+          timestampStartSec: 34,
+          isChainedComplex: false,
+          movementPattern: "knee_dominant",
+          resistanceProfile: "lengthened_biased",
+          exerciseType: "weight_reps",
+          requiredEquipmentCategory: "barbell",
+          specificHardwareTag: "barbell_olympic",
+          primaryMuscle: "quadriceps",
+          secondaryMuscles: ["glutes", "abdominals"],
+          supersetGroup: null,
+          restSeconds: 120,
+          warmupSets: 0,
+          workingSets: 3,
+          repRange: { start: 6, end: 8 },
+          durationSeconds: null,
+          prescribedLoad: { value: 135, unit: "lb" },
+          confidence: 0.92,
+          coachingCue: "Keep elbows high and torso upright through full depth."
+        },
+        {
+          orderIndex: 2,
+          rawName: "Bent Over Row (Barbell)",
+          canonicalAliases: ["Barbell Row"],
+          timestampStartSec: 54,
+          isChainedComplex: false,
+          movementPattern: "horizontal_pull",
+          resistanceProfile: "mid_range",
+          exerciseType: "weight_reps",
+          requiredEquipmentCategory: "barbell",
+          specificHardwareTag: "barbell_olympic",
+          primaryMuscle: "upper_back",
+          secondaryMuscles: ["lats", "biceps"],
+          supersetGroup: null,
+          restSeconds: 90,
+          warmupSets: 0,
+          workingSets: 3,
+          repRange: { start: 8, end: 10 },
+          durationSeconds: null,
+          prescribedLoad: { value: 115, unit: "lb" },
+          confidence: 0.91,
+          coachingCue: "Hinge 45 degrees with flat spine; pull bar cleanly to lower sternum."
+        }
+      ]
+    })
+  },
+  {
+    id: "sample-yt-hotel-push",
+    chipLabel: "Hotel DB Push",
+    youtubeUrl: "https://www.youtube.com/watch?v=awB4-B9zlqc",
+    normalizedUrl: "https://www.youtube.com/watch?v=awB4-B9zlqc",
+    extract: VideoWorkoutExtractSchema.parse({
+      sourcePlatform: "youtube",
+      sourceUrl: "https://www.youtube.com/watch?v=awB4-B9zlqc",
+      videoTitle: "Hotel gym workout. Shoulders & Chest",
+      creatorHandle: "Joey Miuccio",
+      durationSec: 260,
+      processingModeUsed: "static_1fps",
+      routineTitle: "Chest, Delts & Triceps",
+      routineSummary:
+        "Dumbbell press compounds paired with a cable delt/katana triceps superset that adapts cleanly to any hotel or commercial gym.",
+      estimatedMinutes: 42,
+      movements: [
+        {
+          orderIndex: 0,
+          rawName: "Incline Bench Press (Dumbbell)",
+          canonicalAliases: ["Incline DB Press"],
+          timestampStartSec: 18,
+          isChainedComplex: false,
+          movementPattern: "horizontal_push",
+          resistanceProfile: "lengthened_biased",
+          exerciseType: "weight_reps",
+          requiredEquipmentCategory: "dumbbell",
+          specificHardwareTag: "dumbbell",
+          primaryMuscle: "chest",
+          secondaryMuscles: ["shoulders", "triceps"],
+          supersetGroup: null,
+          restSeconds: 120,
+          warmupSets: 1,
+          workingSets: 3,
+          repRange: { start: 8, end: 12 },
+          durationSeconds: null,
+          prescribedLoad: { value: 65, unit: "lb" },
+          confidence: 0.95,
+          coachingCue: "30-degree bench incline, 1-second pause at bottom pec stretch."
+        },
+        {
+          orderIndex: 1,
+          rawName: "Shoulder Press (Dumbbell)",
+          canonicalAliases: ["Seated Dumbbell Shoulder Press"],
+          timestampStartSec: 74,
+          isChainedComplex: false,
+          movementPattern: "vertical_push",
+          resistanceProfile: "mid_range",
+          exerciseType: "weight_reps",
+          requiredEquipmentCategory: "dumbbell",
+          specificHardwareTag: "dumbbell",
+          primaryMuscle: "shoulders",
+          secondaryMuscles: ["triceps"],
+          supersetGroup: null,
+          restSeconds: 120,
+          warmupSets: 0,
+          workingSets: 3,
+          repRange: { start: 8, end: 12 },
+          durationSeconds: null,
+          prescribedLoad: { value: 45, unit: "lb" },
+          confidence: 0.94,
+          coachingCue: "Press slightly in the scapular plane without overarching lower back."
+        },
+        {
+          orderIndex: 2,
+          rawName: "Lateral Raise (Cable)",
+          canonicalAliases: ["Cable Lateral Raise"],
+          timestampStartSec: 132,
+          isChainedComplex: false,
+          movementPattern: "lateral_delt",
+          resistanceProfile: "lengthened_biased",
+          exerciseType: "weight_reps",
+          requiredEquipmentCategory: "machine",
+          specificHardwareTag: "dual_adjustable_cable",
+          primaryMuscle: "shoulders",
+          secondaryMuscles: [],
+          supersetGroup: 1,
+          restSeconds: 60,
+          warmupSets: 0,
+          workingSets: 3,
+          repRange: { start: 12, end: 15 },
+          durationSeconds: null,
+          prescribedLoad: { value: 20, unit: "lb" },
+          confidence: 0.92,
+          coachingCue: "Set pulley at wrist height; sweep arm out wide with soft elbow."
+        },
+        {
+          orderIndex: 3,
+          rawName: "Katana Cable Tricep Extension",
+          canonicalAliases: ["Cross-Body Dual Cable Overhead Extension"],
+          timestampStartSec: 178,
+          isChainedComplex: false,
+          movementPattern: "elbow_extension",
+          resistanceProfile: "lengthened_biased",
+          exerciseType: "weight_reps",
+          requiredEquipmentCategory: "machine",
+          specificHardwareTag: "dual_adjustable_cable",
+          primaryMuscle: "triceps",
+          secondaryMuscles: ["shoulders"],
+          supersetGroup: 1,
+          restSeconds: 75,
+          warmupSets: 0,
+          workingSets: 3,
+          repRange: { start: 10, end: 14 },
+          durationSeconds: null,
+          prescribedLoad: { value: 30, unit: "lb" },
+          confidence: 0.93,
+          coachingCue: "Cross cables behind head for full overhead long-head stretch."
+        },
+        {
+          orderIndex: 4,
+          rawName: "EZ-Bar Skullcrusher",
+          canonicalAliases: ["Skullcrusher (Barbell)"],
+          timestampStartSec: 220,
+          isChainedComplex: false,
+          movementPattern: "elbow_extension",
+          resistanceProfile: "lengthened_biased",
+          exerciseType: "weight_reps",
+          requiredEquipmentCategory: "barbell",
+          specificHardwareTag: "ez_curl_bar",
+          primaryMuscle: "triceps",
+          secondaryMuscles: [],
+          supersetGroup: null,
+          restSeconds: 90,
+          warmupSets: 0,
+          workingSets: 3,
+          repRange: { start: 10, end: 12 },
+          durationSeconds: null,
+          prescribedLoad: { value: 60, unit: "lb" },
+          confidence: 0.71,
+          coachingCue: "Keep upper arms angled slightly back behind crown of head."
+        }
+      ]
+    })
+  },
+  {
+    id: "sample-yt-kb-orbit",
+    chipLabel: "KB Around the World",
+    youtubeUrl: "https://www.youtube.com/watch?v=N4mMVG8S5Kg",
+    normalizedUrl: "https://www.youtube.com/watch?v=N4mMVG8S5Kg",
+    extract: VideoWorkoutExtractSchema.parse({
+      sourcePlatform: "youtube",
+      sourceUrl: "https://www.youtube.com/watch?v=N4mMVG8S5Kg",
+      videoTitle: "Kettlebell Around the World Exercise Explained | Shane Heins",
+      creatorHandle: "Onnit",
+      durationSec: 195,
+      processingModeUsed: "static_1fps",
+      routineTitle: "KB Core & Orbit Flow",
+      routineSummary:
+        "Rotational anti-sway kettlebell core conditioning pairing Around the World orbits with explosive swings and timed planks.",
+      estimatedMinutes: 25,
+      movements: [
+        {
+          orderIndex: 0,
+          rawName: "KB Around the World",
+          canonicalAliases: ["Kettlebell Around the World"],
+          timestampStartSec: 14,
+          isChainedComplex: false,
+          movementPattern: "core",
+          resistanceProfile: "mid_range",
+          exerciseType: "weight_reps",
+          requiredEquipmentCategory: "kettlebell",
+          specificHardwareTag: "kettlebell",
+          primaryMuscle: "abdominals",
+          secondaryMuscles: ["shoulders", "forearms"],
+          supersetGroup: null,
+          restSeconds: 60,
+          warmupSets: 0,
+          workingSets: 3,
+          repRange: { start: 10, end: 12 },
+          durationSeconds: null,
+          prescribedLoad: { value: 25, unit: "lb" },
+          confidence: 0.96,
+          coachingCue: "Lock ribs over pelvis with zero hip sway; reverse orbit direction halfway."
+        },
+        {
+          orderIndex: 1,
+          rawName: "Kettlebell Swing",
+          canonicalAliases: ["Russian Kettlebell Swing"],
+          timestampStartSec: 76,
+          isChainedComplex: false,
+          movementPattern: "hip_dominant",
+          resistanceProfile: "mid_range",
+          exerciseType: "weight_reps",
+          requiredEquipmentCategory: "kettlebell",
+          specificHardwareTag: "kettlebell",
+          primaryMuscle: "glutes",
+          secondaryMuscles: ["hamstrings", "lower_back"],
+          supersetGroup: 1,
+          restSeconds: 60,
+          warmupSets: 0,
+          workingSets: 3,
+          repRange: { start: 15, end: 15 },
+          durationSeconds: null,
+          prescribedLoad: { value: 35, unit: "lb" },
+          confidence: 0.94,
+          coachingCue: "Hinge sharply at hips and snap to crisp standing plank lockout."
+        },
+        {
+          orderIndex: 2,
+          rawName: "Plank",
+          canonicalAliases: ["Hardstyle Plank"],
+          timestampStartSec: 118,
+          isChainedComplex: false,
+          movementPattern: "core",
+          resistanceProfile: "mid_range",
+          exerciseType: "duration",
+          requiredEquipmentCategory: "none",
+          specificHardwareTag: "bodyweight",
+          primaryMuscle: "abdominals",
+          secondaryMuscles: [],
+          supersetGroup: 1,
+          restSeconds: 60,
+          warmupSets: 0,
+          workingSets: 3,
+          repRange: null,
+          durationSeconds: 60,
+          prescribedLoad: null,
+          confidence: 0.95,
+          coachingCue: "Pull elbows toward toes while bracing glutes and quads tight."
+        }
+      ]
+    })
   }
 ] as const;
 
@@ -406,4 +741,14 @@ export const DEMO_SCANNED_HOTEL_GYM: GymProfile = {
 
 export function getSampleWorkoutScenarioById(id: string): SampleWorkoutScenario | null {
   return SAMPLE_WORKOUT_SCENARIOS.find((s) => s.id === id) ?? null;
+}
+
+export function getPublicYoutubeSampleById(id: string): PublicYoutubeSampleChip | null {
+  return PUBLIC_YOUTUBE_SAMPLES.find((s) => s.id === id) ?? null;
+}
+
+export function getPublicYoutubeSampleByUrl(rawUrl: string): PublicYoutubeSampleChip | null {
+  const parsed = parseWorkoutVideoUrl(rawUrl);
+  if (parsed.platform !== "youtube" && parsed.platform !== "youtube_short") return null;
+  return PUBLIC_YOUTUBE_SAMPLES.find((s) => s.normalizedUrl === parsed.normalizedUrl) ?? null;
 }

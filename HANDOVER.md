@@ -6,12 +6,12 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-25T22:18:00-08:00`
-- **Active Phase:** **Production Live (`T-000`..`T-022` + Cross-Platform v1.1 CUJ Hardening, Inline Rack Sheet Editing, 16-Tile Gym Grid & Single Settings Gear `⚙`)**
-- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00018`)
+- **Last Updated:** `2026-12-26T12:15:00-08:00`
+- **Active Phase:** **Production Live v1.2 (`T-000`..`T-041`: `Import · Routines · Gym` Shell, Dual BYOK + Unbilled Free-Pool Gemini Key Strategy, Pre-Parsed Real YouTube Sample Chips, Custom Exercise Preview Card, & Multi-Photo Gym Equipment Scanner)**
+- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00020-mx5`)
 - **EAS Project:** `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`)
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
-- **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, and upload the latest signed `.aab` (`versionCode: 8`) to Google Play Internal Testing.
+- **Next Atomic Action:** Upload signed `.aab` (`versionCode: 9`, `dist-android/reeltorack-hevy-1.0.0-vc9.aab`) to Google Play Internal Testing and verify testers' feedback on real devices.
 
 ---
 
@@ -36,7 +36,7 @@
 ```dotenv
 GOOGLE_CLOUD_PROJECT=gen-lang-client-0724125144
 FIRESTORE_PREFIX=rtr_
-GEMINI_API_KEY=
+GEMINI_FREE_TIER_KEY=
 GEMINI_MODEL_DEFAULT=gemini-4-hydrogen
 MAX_DAILY_SERVER_GEMINI_CALLS=150
 MAX_DAILY_USER_EXTRACTIONS=3
@@ -54,6 +54,13 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-26 12:15 PST` — Session #18 (v1.2 Hero-Flow Polish, Dual BYOK + Unbilled Free-Pool Key Strategy & Multi-Photo Gym Scanner)
+- Completed all 14 v1.2 tasks (`T-028`..`T-041`) across Backend, Web/PWA (`apps/web`), and Native iOS/Android (`mobile-expo`):
+  1. **Dual AI Key Strategy (`GEMINI_FREE_TIER_KEY` + Client-Only BYOK + Text Fallback):** Provisioned an unbilled free-tier Gemini 4 key (`$0.00` billing ceiling), removed the depleted legacy key, added `resolveGeminiKey` (`mine` · `free_pool` · `off`) with a 10-minute `429`/`402` pool cooldown, added `POST /api/gemini/validate-key` (`Check` / `Clear` / `Remember on device`), and surfaced `aiSource` provenance (`AI · your key`, `AI · free pool`, `Cached sample`, `Parsed from text`) on the Rack Sheet.
+  2. **`Import` Tab, Pre-Parsed Real YouTube Samples & Social Rescue:** Renamed `Workout` → `Import`, added a 1-line dismissible first-run tip (`Replay tips` in `⚙`), added 3 real oEmbed-verified YouTube sample chips (`DL → Clean → OHP`, `Hotel DB Push`, `KB Around the World`) served in `<15ms` from cache (`0` Gemini tokens), replaced bare login-wall errors with a 2-button Instagram/TikTok rescue strip (`Pick saved video` · `Paste caption`), and upgraded PWA `share_target` (`POST multipart/form-data` `video/*` -> `/?draft=<id>`) + Android `SEND`/`VIEW video/*` share intake.
+  3. **Rack Sheet & Idempotent Save Polish:** Added an inline `My Gym ▾` switcher directly on the Rack Sheet header, superset vertical brackets (`┃ Superset A`), low-confidence `?` review badges, an expanded **Custom Exercise Preview Card** (equipment, muscles, chained complex bottleneck phases, and `Custom slots: X of 7 used`), simplified `Save to Hevy` (`New routine` / `Add to routine`, revealing `Replace` only on 4-routine cap), and idempotent custom exercise reuse + server-side `"All"` protection.
+  4. **Multi-Photo (`<= 6`) Gym Equipment Scanner:** Added `scanGymPhotosToProfile` (`isGymEnvironment` double-guard returning HTTP `422` on non-gym scenes like bedrooms with zero state mutation) and a review-before-save diff UI (`Found X · Missing: ...`, detected `•` tile dots, `Save to [Active Gym]` / `Save as new gym…` / `Discard`) on both Web/PWA and iOS/Android.
 
 ### `2026-12-25 22:18 PST` — Session #17 (Cross-Platform CUJ Stress-Test Hardening Across PWA, iOS & Android)
 - Fixed all 13 missing corners surfaced by live PWA, iPhone 18 Pro iOS Simulator, and Android 14 Emulator stress tests:

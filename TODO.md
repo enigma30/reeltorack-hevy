@@ -109,17 +109,60 @@
 
 ---
 
-## Phase 7 — Future Iterations (v2 Backlog — Deferred from Minimal v1 UI)
+## Phase 7 — v1.2 Hero-Flow Polish, Dual AI Key Strategy & Multi-Photo Gym Scanner (`T-028`..`T-041`)
 
-> **v1 Product Focus:** Keep the live web/PWA and mobile apps minimal, icon-driven, free of sample/fake data, and focused strictly on **(1) Import or Generate Workout → Save to Hevy** and **(2) My Gym Equipment & Live Hevy Routines**. The capabilities below are parked for future iterations:
+- [x] **`T-028` Rename `Workout` → `Import`, First-Run Tip Strip & `Replay tips` in `⚙`**
+  - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm typecheck && pnpm build:web && (cd mobile-expo && npm run typecheck)`
+- [x] **`T-029` Dual Gemini Key Resolver (`My key` · `Free pool` · `Off`) + 10-Min `429` Cooldown + Unbilled Free-Tier Key**
+  - **Files:** `apps/web/src/lib/gemini-key.ts`, `packages/shared/src/cost-guard.ts`, `apps/web/src/app/api/{video/extract,gyms/scan,health,session}/route.ts`, `.env.example`
+  - **Verified:** `pnpm test` (`resolveGeminiKey` & cooldown tests passed)
+- [x] **`T-030` Live Key Validator (`POST /api/gemini/validate-key`) & `⚙` AI Key Controls (`Check` / `Clear` / `Remember`)**
+  - **Files:** `apps/web/src/app/api/gemini/validate-key/route.ts`, `packages/gemini-video/src/workout-extractor.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`validateGeminiApiKeyLive` & route tests passed)
+- [x] **`T-031` Visible `aiSource` Provenance Badge (`AI · your key` / `AI · free pool` / `Cached sample` / `Parsed from text`)**
+  - **Files:** `packages/shared/src/workout-ir.ts`, `apps/web/src/app/api/{video/extract,routines/plan,gyms/scan}/route.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test`
+- [x] **`T-032` Pre-Parsed Real Public YouTube Sample Chips (`GET /api/samples` & `<15ms` `sample_cache`)**
+  - **Files:** `packages/gemini-video/src/demo-fixtures.ts`, `apps/web/src/app/api/{samples,video/extract}/route.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`cached: true`, `aiSource: "sample_cache"`)
+- [x] **`T-033` Extraction `confidence` + `supersetGroup`, Low-Confidence `?` Marker & Superset `┃` Brackets**
+  - **Files:** `packages/shared/src/workout-ir.ts`, `packages/gemini-video/src/{workout-extractor.ts,metadata-fallback.ts}`, `packages/compiler/src/routine-compiler.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`compiler.test.ts` passed)
+- [x] **`T-034` Custom Exercise Preview Card, 7-Slot Counter & Existing-Custom Reuse Detection**
+  - **Files:** `packages/compiler/src/routine-compiler.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`reusesExistingCustom` & 7-slot cap tests passed)
+- [x] **`T-035` Instant Gym Switcher Pill on Rack Sheet Header (`My Gym ▾`)**
+  - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm build:web` + iOS/Android simulator verification
+- [x] **`T-036` Simplified 2-Option `Save to Hevy` Sheet (`Replace` on 4-Routine Cap) & Idempotent Custom Minting**
+  - **Files:** `apps/web/src/app/api/hevy/routines/sync/route.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`createdExercises` & `"All"` protection verified)
+- [x] **`T-037` Instagram Reel / TikTok 2-Button Rescue Strip (`Pick saved video` · `Paste caption`)**
+  - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm build:web`
+- [x] **`T-038` PWA Multipart `share_target` Video File Intake & Ephemeral Share Drafts (`/?draft=<id>`)**
+  - **Files:** `apps/web/public/manifest.webmanifest`, `apps/web/src/lib/share-drafts.ts`, `apps/web/src/app/share-target/route.ts`, `apps/web/src/app/api/drafts/[id]/route.ts`, `apps/web/src/components/ReelToRackStudio.tsx`
+  - **Verified:** `pnpm test` (`share-target` & `/api/drafts/[id]` tests passed)
+- [x] **`T-039` Android `SEND video/*` & `VIEW video/*` Share Intake**
+  - **Files:** `mobile-expo/app.json`, `mobile-expo/App.tsx`
+  - **Verified:** `cd mobile-expo && npm run typecheck && npx @expo/agent-cli doctor` (`20/20`)
+- [x] **`T-040` Multi-Photo (`<= 6`) Gym Equipment Scanner with `isGymEnvironment` `422` Guard & Review-Before-Save Diff**
+  - **Files:** `packages/gemini-video/src/gym-scanner.ts`, `apps/web/src/app/api/gyms/scan/route.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`, `mobile-expo/app.json`
+  - **Verified:** `pnpm test` (`NotAGymEnvironmentError` bedroom rejection + valid hotel photo scan passed)
+- [x] **`T-041` Synchronize Privacy Policy, Repo Docs, Cloud Run Deploy & Signed Android `.aab` (`versionCode: 9`)**
+  - **Files:** `apps/web/src/app/privacy/page.tsx`, `TODO.md`, `HANDOVER.md`, `FEATURES.md`, `ARCHITECTURE.md`
+  - **Verified:** `pnpm typecheck && pnpm test && pnpm build:web`
+
+---
+
+## Phase 8 — Future Iterations (v2 Backlog)
 
 - [ ] **`T-023` Live Post-Workout Webhook Progression Feed (`Activity` Tab v2)**
   - Re-introduce an opt-in Activity feed once real `workout.created` Hevy webhook volume is active (displaying 10-lb stack rep-bridge milestones and 1-tap rollback without synthetic simulation buttons).
-- [ ] **`T-024` Multi-Photo (Up to 10 Images) & 30s–2m Video AI Gym Equipment Scanner**
-  - Build a persistent on-device media gallery strip for unfamiliar hotel/office gyms that pre-toggles the equipment grid via Gemini vision, guarded by an `isGymEnvironment` check (never falling back to fake default profiles).
 - [ ] **`T-025` Visual Routine Version-History & Diff Timeline UI**
   - Expose a visual diff viewer over stored `rtr_snapshots` backups (pre-`PUT` safety snapshots remain active automatically in the backend and via immediate post-save Undo toast).
 - [ ] **`T-026` Chained-Complex Mechanical Tonnage Analytics & Workout Feed Cards**
   - Track multi-lift complex tonnage over time and optionally attach clean summary graphics via `POST /v1/workouts/{workoutId}/images`.
-- [ ] **`T-027` Muscle Recovery Heatmap & Weekly Set Volume Integration**
-  - Compute per-muscle recovery readiness (`100%` / fatigued) from recent `GET /v1/workouts` history to pre-select fresh target muscle groups in `Generate Workout`.
+- [ ] **`T-027` AI-Driven Goal/History Routine Creation, Weekly Insights & iOS Share Extension**
+  - Compute per-muscle recovery readiness and weekly volume insights from `GET /v1/workouts` history, plus add a native iOS Share Extension target for direct video sharing from iOS Photos/Instagram.

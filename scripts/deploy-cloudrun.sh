@@ -79,7 +79,7 @@ if [[ -f "$SECRETS_ENV_YAML" ]]; then
     --cpu=1 \
     --memory=512Mi \
     --concurrency=40 \
-    --timeout=60s \
+    --timeout=120s \
     --cpu-throttling \
     --port=8080 \
     --env-vars-file="$SECRETS_ENV_YAML" \
@@ -100,7 +100,7 @@ else
     --cpu=1 \
     --memory=512Mi \
     --concurrency=40 \
-    --timeout=60s \
+    --timeout=120s \
     --cpu-throttling \
     --port=8080 \
     --set-env-vars="NODE_ENV=production,HOSTNAME=0.0.0.0,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},FIRESTORE_PREFIX=${FIRESTORE_PREFIX},USE_FIRESTORE_REST=true,MAX_DAILY_SERVER_GEMINI_CALLS=150,MAX_DAILY_USER_EXTRACTIONS=3" \
