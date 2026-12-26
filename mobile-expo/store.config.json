@@ -1,0 +1,40 @@
+{
+  "configVersion": 0,
+  "apple": {
+    "copyright": "2026 Another Engineer",
+    "categories": ["HEALTH_AND_FITNESS"],
+    "info": {
+      "en-US": {
+        "title": "ReelToRack for Hevy",
+        "subtitle": "Workout Videos to Hevy",
+        "description": "ReelToRack turns saved workout videos, shorts, and live gym equipment checklists into playable routines synced directly to your Hevy workout app.\n\nKey Features:\n• Import Workout Videos & Reels: Paste a YouTube workout, YouTube Short, or social workout clip to extract exercises, sets, rep ranges, rest timers, and timestamped coaching cues.\n• Adapt to Any Gym Profile: Create separate equipment profiles for your Regular Gym, Office Gym, Home Garage, or Hotel Gym. Automatically adapts exercises and rounds weights to your available dumbbells and cable stacks.\n• Build Gym-Tailored Plans: Generate 30, 45, or 60-minute Full Body, Upper, Lower, Push, Pull, or Complex sessions built strictly around the equipment in your active gym.\n• Smart Hevy Library Matching & Custom Exercises: Matches Hevy's official exercise templates first to preserve your PR history, and creates concise Custom Exercises only for unique movements and compound complexes.\n• Flexible Routine Sync & 1-Tap Undo: Create new routines in your chosen Hevy folder, rename routines, or append new movements onto an existing routine while keeping previous exercises intact—every change backed by 1-Tap Undo.\n\nWorks with Hevy: ReelToRack is an independent third-party companion app powered by the official Hevy API. It requires a Hevy account for live routine sync (an instant Preview Mode is also included with no sign-in required). ReelToRack is not affiliated with or endorsed by Hevy Studios.",
+        "keywords": ["workout,routine,planner,gym,strength,lifting,fitness,video,exercises,equipment"],
+        "releaseNotes": "Initial TestFlight release of ReelToRack for Hevy.",
+        "privacyPolicyUrl": "https://reeltorack-hevy-544992690643.us-central1.run.app/privacy",
+        "supportUrl": "https://reeltorack-hevy-544992690643.us-central1.run.app",
+        "marketingUrl": "https://reeltorack-hevy-544992690643.us-central1.run.app"
+      }
+    },
+    "advisory": {
+      "alcoholTobaccoOrDrugUseOrReferences": "NONE",
+      "contests": "NONE",
+      "gambling": false,
+      "gamblingSimulated": "NONE",
+      "horrorOrFearThemes": "NONE",
+      "matureOrSuggestiveThemes": "NONE",
+      "medicalOrTreatmentInformation": "NONE",
+      "profanityOrCrudeHumor": "NONE",
+      "sexualContentGraphicAndNudity": "NONE",
+      "sexualContentOrNudity": "NONE",
+      "unrestrictedWebAccess": false,
+      "violenceCartoonOrFantasy": "NONE",
+      "violenceRealistic": "NONE",
+      "violenceRealisticProlongedGraphicOrSadistic": "NONE",
+      "seventeenPlus": false
+    },
+    "release": {
+      "automaticRelease": false,
+      "phasedRelease": true
+    }
+  }
+}

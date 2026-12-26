@@ -20,13 +20,37 @@
         "EXPO_PUBLIC_API_BASE_URL": "https://reeltorack-hevy-544992690643.us-central1.run.app"
       }
     },
+    "testflight": {
+      "distribution": "store",
+      "autoIncrement": true,
+      "ios": {
+        "resourceClass": "m-medium"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://reeltorack-hevy-544992690643.us-central1.run.app"
+      }
+    },
     "production": {
       "autoIncrement": true,
+      "ios": {
+        "resourceClass": "m-medium"
+      },
       "android": {
         "buildType": "app-bundle"
       },
       "env": {
         "EXPO_PUBLIC_API_BASE_URL": "https://reeltorack-hevy-544992690643.us-central1.run.app"
+      }
+    }
+  },
+  "submit": {
+    "testflight": {
+      "ios": {}
+    },
+    "production": {
+      "ios": {},
+      "android": {
+        "track": "internal"
       }
     }
   }

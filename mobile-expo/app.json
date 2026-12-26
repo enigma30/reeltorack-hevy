@@ -12,6 +12,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.reeltorack.hevy",
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
         "NSPhotoLibraryUsageDescription": "Select saved workout videos to compile into Hevy routines.",
         "LSApplicationQueriesSchemes": [
           "hevy"
