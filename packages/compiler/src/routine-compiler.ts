@@ -189,12 +189,14 @@ export function compileWorkoutToHevyPlan(
     }
   }
 
+  const usedTemplateIds = new Set<string>();
+
   for (let i = 0; i < adaptedPerSlot.length; i++) {
     const { rawMovement, adaptedMovement, swapApplied } = adaptedPerSlot[i]!;
 
     const match = matchMovementToCatalog(adaptedMovement, catalog, {
       useShortNames: options.useShortNames ?? true,
-      excludeFallbackTemplateIds: reservedNativeIds
+      excludeFallbackTemplateIds: new Set([...reservedNativeIds, ...usedTemplateIds])
     });
     if (match.fallbackNativeTemplate) {
       reservedNativeIds.add(match.fallbackNativeTemplate.id);
@@ -211,6 +213,43 @@ export function compileWorkoutToHevyPlan(
         Boolean(options.isHevyPro) ||
         existingCustomCount + runningCustomMints + 1 <= HEVY_FREE_TIER_CUSTOM_EXERCISE_LIMIT;
       resolution = withinFreeCap ? "CUSTOM_MINT" : "NATIVE_FALLBACK";
+    }
+
+    // Prevent post-adaptation duplicate native template collisions (e.g. 2 disabled-cable slots both adapting to Triceps Extension)
+    let resolvedNativeTemplate: HevyExerciseTemplate | null =
+      resolution === "NATIVE_MATCH"
+        ? match.bestTemplate
+        : resolution === "NATIVE_FALLBACK"
+          ? (match.fallbackNativeTemplate ?? match.bestTemplate)
+          : null;
+
+    if (
+      resolvedNativeTemplate &&
+      usedTemplateIds.has(resolvedNativeTemplate.id) &&
+      !options.customExerciseTitles?.[i]
+    ) {
+      const alt = catalog.find(
+        (t) =>
+          !t.is_custom &&
+          !usedTemplateIds.has(t.id) &&
+          t.primary_muscle_group === adaptedMovement.primaryMuscle &&
+          (t.equipment === "none" ||
+            (gym.availableCategories.includes(t.equipment) &&
+              (t.equipment !== "machine" ||
+                gym.specificHardware.dual_adjustable_cable ||
+                gym.specificHardware.pec_deck_fly ||
+                gym.specificHardware.leg_press ||
+                gym.specificHardware.leg_extension_curl) &&
+              (t.equipment !== "barbell" || gym.specificHardware.barbell_olympic) &&
+              (gym.specificHardware.adjustable_bench ||
+                !/\b(bench|incline|skullcrusher|pullover|chest fly \(dumbbell\))\b/i.test(t.title))))
+      );
+      if (alt) {
+        resolvedNativeTemplate = alt;
+      }
+    }
+    if (resolvedNativeTemplate) {
+      usedTemplateIds.add(resolvedNativeTemplate.id);
     }
 
     const userCustomExTitle = options.customExerciseTitles?.[i]?.trim();
@@ -268,18 +307,14 @@ export function compileWorkoutToHevyPlan(
     const customTitleKey = effectiveDraft.exercise.title.trim().toLowerCase();
     const mintedId = options.mintedCustomTemplateIds?.[customTitleKey];
     const templateId =
-      resolution === "NATIVE_MATCH"
-        ? (match.bestTemplate?.id ?? "PENDING_TEMPLATE")
-        : resolution === "CUSTOM_MINT"
-          ? (mintedId ?? `PENDING_CUSTOM:${effectiveDraft.exercise.title}`)
-          : (match.fallbackNativeTemplate?.id ?? match.bestTemplate?.id ?? "PENDING_TEMPLATE");
+      resolution === "CUSTOM_MINT"
+        ? (mintedId ?? `PENDING_CUSTOM:${effectiveDraft.exercise.title}`)
+        : (resolvedNativeTemplate?.id ?? match.bestTemplate?.id ?? "PENDING_TEMPLATE");
 
     const finalDisplayName =
-      resolution === "NATIVE_MATCH"
-        ? (match.bestTemplate?.title ?? adaptedMovement.rawName)
-        : resolution === "CUSTOM_MINT"
-          ? effectiveDraft.exercise.title
-          : (match.fallbackNativeTemplate?.title ?? adaptedMovement.rawName);
+      resolution === "CUSTOM_MINT"
+        ? effectiveDraft.exercise.title
+        : (resolvedNativeTemplate?.title ?? adaptedMovement.rawName);
 
     const sets: HevyRoutineSetWrite[] = [];
     const defaultReps = adaptedMovement.repRange
@@ -325,8 +360,9 @@ export function compileWorkoutToHevyPlan(
       finalDisplayName,
       resolution,
       matchScore: match.score,
-      matchedTemplate: resolution === "NATIVE_MATCH" ? match.bestTemplate : null,
-      fallbackNativeTemplate: match.fallbackNativeTemplate,
+      matchedTemplate: resolution === "NATIVE_MATCH" ? resolvedNativeTemplate : null,
+      fallbackNativeTemplate:
+        resolution === "NATIVE_FALLBACK" ? resolvedNativeTemplate : match.fallbackNativeTemplate,
       customDraft: resolution === "NATIVE_MATCH" ? null : effectiveDraft,
       gymSwapApplied: swapApplied,
       formattedTimestamp,

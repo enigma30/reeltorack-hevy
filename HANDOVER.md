@@ -6,12 +6,12 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-25T13:15:00-08:00`
-- **Active Phase:** **Production Live (`T-000`..`T-022` + Minimal 3-Tab Rack Sheet UI & Single Settings Gear `⚙` on PWA & Android + Zero Fake Data)**
-- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00017`)
+- **Last Updated:** `2026-12-25T22:18:00-08:00`
+- **Active Phase:** **Production Live (`T-000`..`T-022` + Cross-Platform v1.1 CUJ Hardening, Inline Rack Sheet Editing, 16-Tile Gym Grid & Single Settings Gear `⚙`)**
+- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00018`)
 - **EAS Project:** `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`)
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
-- **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, optionally set a server `GEMINI_API_KEY` (or enter a BYOK key inside Settings `⚙`), and upload the latest signed `.aab` (`versionCode: 7`) to Google Play Internal Testing.
+- **Next Atomic Action:** **`T-022`** — Confirm production OAuth Redirect URI (`/api/hevy/oauth/callback`) & Webhook URL (`/api/hevy/webhook`) in `https://developers.hevy.com/apps`, request lifting the 10-user development testing limit, and upload the latest signed `.aab` (`versionCode: 8`) to Google Play Internal Testing.
 
 ---
 
@@ -54,6 +54,12 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-25 22:18 PST` — Session #17 (Cross-Platform CUJ Stress-Test Hardening Across PWA, iOS & Android)
+- Fixed all 13 missing corners surfaced by live PWA, iPhone 18 Pro iOS Simulator, and Android 14 Emulator stress tests:
+  1. **Parser & Compiler Accuracy:** Expanded `extractWorkoutFromTextDeterministic` to 55+ movement rules + timed-hold parsing (`Plank 3x60s` -> `durationSeconds: 60`) + pure split-intent routing (`"chest workout"` -> tailored Push plan) + HTTP `422` rejection on non-workout titles (`"Me at the zoo"`); enforced `Bench`, `Dumbbells`, and `Kettlebells` across `Build Plan` and `adaptMovementForGym`; replaced upper-body row leak in `Legs`; added real core work to `Core & Flow`; and eliminated post-adaptation duplicate collisions.
+  2. **Inline Rack Sheet Editing & Draft Persistence:** Added compact in-drawer `−/+ Sets`, `Reps`/`Duration`, `Weight`, `Remove`, and `+ Add exercise` controls, preserved user-edited routine titles across recompiles, auto-scrolled to the Rack Sheet on compile, added 1-tap clipboard `Paste` + active gym chip on `Video / Reel`, converted `MAX DB` & `CABLE STEP` cleanly across `lb`↔`kg`, expanded `Gym` to a symmetric 16-tile grid (`Dumbbells` & `Kettlebells` included), and persisted active Rack Sheet drafts across Hevy OAuth redirects (`sessionStorage`).
+  3. **Native iOS/Android & PWA Store Polish:** Switched mobile chrome to edge-to-edge `useSafeAreaInsets()`, wrapped modals in `<KeyboardAvoidingView>`, wrapped all mobile network requests in cancelable `requestWithTimeout`, removed unused `android.permission.CAMERA` while adding Android `SEND` (`text/plain`) Share Sheet intent filter in `mobile-expo/app.json`, and added `192×192` / `512×512` / `180×180` PNG icons + auto-import on `/?sharedUrl=...` for PWA Share Target (`37/37` Vitest tests passing).
 
 ### `2026-12-25 13:15 PST` — Session #16 (Single Settings Gear `⚙` Consolidation & Original Minimal 3-Tab Rack Sheet UI)
 - Consolidated all onboarding and utility controls (`Hevy Account` Connect / Sign out, `Appearance` Light / Dark, `Units` `lb` / `kg`, `Optional Gemini API Key`, active gym summary, and `/privacy` link) behind a single top-right **Settings Gear (`⚙`)** button (with a green status dot when connected to Hevy) across both `apps/web/src/components/ReelToRackStudio.tsx` and `mobile-expo/App.tsx`.

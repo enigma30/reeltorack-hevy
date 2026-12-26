@@ -4,8 +4,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   BRAND,
   CompiledRoutinePlan,
+  ExtractedMovement,
   GYM_PRESETS,
   GymProfile,
+  HevyEquipmentCategory,
   HEVY_MAX_SETS_PER_ROUTINE,
   VideoWorkoutExtract
 } from "@reeltorack/shared";
@@ -52,7 +54,17 @@ interface LocalPersistedState {
   gyms?: GymProfile[];
 }
 
+interface PersistedDraftWorkout {
+  extract: VideoWorkoutExtract;
+  plan: CompiledRoutinePlan;
+  workoutTitle: string;
+  titleTouched: boolean;
+  slotOverrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">;
+  customExTitles: Record<number, string>;
+}
+
 const LOCAL_STATE_KEY = "reeltorack_hevy_state_v1";
+const DRAFT_STORAGE_KEY = "rtr_active_draft_v1";
 const BYOK_STORAGE_KEY = "rtr_byok_gemini_key_session";
 const THEME_STORAGE_KEY = "rtr_theme_pref_v1";
 
@@ -63,22 +75,33 @@ const DEFAULT_MY_GYM: GymProfile = {
   source: "custom"
 };
 
-const EQUIPMENT_ITEMS: ReadonlyArray<{ key: HardwareKey; label: string; kind: "bar" | "cable" | "machine" | "body" }> = [
-  { key: "barbell_olympic", label: "Barbell", kind: "bar" },
-  { key: "ez_curl_bar", label: "EZ-Bar", kind: "bar" },
-  { key: "trap_bar", label: "Trap Bar", kind: "bar" },
-  { key: "adjustable_bench", label: "Bench", kind: "body" },
-  { key: "dual_adjustable_cable", label: "Cables", kind: "cable" },
-  { key: "lat_pulldown_station", label: "Lat Pulldown", kind: "cable" },
-  { key: "seated_row_cable", label: "Cable Row", kind: "cable" },
-  { key: "smith_machine", label: "Smith", kind: "machine" },
-  { key: "leg_press", label: "Leg Press", kind: "machine" },
-  { key: "hack_or_pendulum_squat", label: "Hack Squat", kind: "machine" },
-  { key: "leg_extension_curl", label: "Leg Ext / Curl", kind: "machine" },
-  { key: "pec_deck_fly", label: "Pec Deck", kind: "machine" },
-  { key: "pullup_bar", label: "Pull-Up Bar", kind: "body" },
-  { key: "dip_bars", label: "Dip Bars", kind: "body" }
+type EquipmentGridEntry =
+  | { id: string; label: string; mode: "category"; category: HevyEquipmentCategory }
+  | { id: string; label: string; mode: "hardware"; key: HardwareKey };
+
+const EQUIPMENT_GRID_ITEMS: ReadonlyArray<EquipmentGridEntry> = [
+  { id: "cat-dumbbell", label: "Dumbbells", mode: "category", category: "dumbbell" },
+  { id: "cat-kettlebell", label: "Kettlebells", mode: "category", category: "kettlebell" },
+  { id: "hw-barbell", label: "Barbell", mode: "hardware", key: "barbell_olympic" },
+  { id: "hw-ez", label: "EZ-Bar", mode: "hardware", key: "ez_curl_bar" },
+  { id: "hw-trap", label: "Trap Bar", mode: "hardware", key: "trap_bar" },
+  { id: "hw-bench", label: "Bench", mode: "hardware", key: "adjustable_bench" },
+  { id: "hw-cables", label: "Cables", mode: "hardware", key: "dual_adjustable_cable" },
+  { id: "hw-pulldown", label: "Lat Pulldown", mode: "hardware", key: "lat_pulldown_station" },
+  { id: "hw-row", label: "Cable Row", mode: "hardware", key: "seated_row_cable" },
+  { id: "hw-smith", label: "Smith", mode: "hardware", key: "smith_machine" },
+  { id: "hw-legpress", label: "Leg Press", mode: "hardware", key: "leg_press" },
+  { id: "hw-hacksquat", label: "Hack Squat", mode: "hardware", key: "hack_or_pendulum_squat" },
+  { id: "hw-legcurl", label: "Leg Ext / Curl", mode: "hardware", key: "leg_extension_curl" },
+  { id: "hw-pecdeck", label: "Pec Deck", mode: "hardware", key: "pec_deck_fly" },
+  { id: "hw-pullup", label: "Pull-Up Bar", mode: "hardware", key: "pullup_bar" },
+  { id: "hw-dip", label: "Dip Bars", mode: "hardware", key: "dip_bars" }
 ];
+
+const DB_CAPS_LB = [35, 50, 60, 75, 100, 120] as const;
+const DB_CAPS_KG = [15, 20, 25, 30, 40, 50] as const;
+const CABLE_STEPS_LB = [5, 10, 15] as const;
+const CABLE_STEPS_KG = [2.5, 5, 7.5] as const;
 
 const MUSCLE_TILES: ReadonlyArray<{ id: GymPlanFocus; label: string }> = [
   { id: "push", label: "Push" },
@@ -109,6 +132,79 @@ function isProtectedRoutine(r: ExistingHevyRoutineSummary): boolean {
   return r.title.trim().toLowerCase() === "all" || r.exerciseCount >= 25;
 }
 
+function isEquipmentItemEnabled(gym: GymProfile, item: EquipmentGridEntry): boolean {
+  if (item.mode === "category") {
+    if (item.category === "dumbbell") {
+      return gym.availableCategories.includes("dumbbell") && gym.increments.dumbbellMax > 0;
+    }
+    return gym.availableCategories.includes(item.category);
+  }
+  return Boolean(gym.specificHardware[item.key]);
+}
+
+function toggleEquipmentItem(gym: GymProfile, item: EquipmentGridEntry): GymProfile {
+  if (item.mode === "category") {
+    const enabled = isEquipmentItemEnabled(gym, item);
+    const nextCats = enabled
+      ? gym.availableCategories.filter((c) => c !== item.category)
+      : Array.from(new Set([...gym.availableCategories, item.category]));
+    const defaultMax = gym.unitSystem === "kg" ? 40 : 100;
+    return {
+      ...gym,
+      availableCategories: nextCats,
+      increments:
+        item.category === "dumbbell" && !enabled && gym.increments.dumbbellMax <= 0
+          ? { ...gym.increments, dumbbellMax: defaultMax }
+          : gym.increments
+    };
+  }
+  return {
+    ...gym,
+    specificHardware: {
+      ...gym.specificHardware,
+      [item.key]: !gym.specificHardware[item.key]
+    }
+  };
+}
+
+function snapClosest(val: number, choices: readonly number[]): number {
+  let best = choices[0]!;
+  let bestDiff = Math.abs(val - best);
+  for (const c of choices) {
+    const d = Math.abs(val - c);
+    if (d < bestDiff) {
+      best = c;
+      bestDiff = d;
+    }
+  }
+  return best;
+}
+
+function convertGymUnitSystem(gym: GymProfile, nextUnit: "lb" | "kg"): GymProfile {
+  if (gym.unitSystem === nextUnit) return gym;
+  const factor = nextUnit === "kg" ? 0.45359237 : 2.20462262;
+  const targetDbCaps = nextUnit === "kg" ? DB_CAPS_KG : DB_CAPS_LB;
+  const targetCableSteps = nextUnit === "kg" ? CABLE_STEPS_KG : CABLE_STEPS_LB;
+  const nextDbMax =
+    gym.increments.dumbbellMax <= 0
+      ? 0
+      : snapClosest(gym.increments.dumbbellMax * factor, targetDbCaps);
+  const nextCableStep = snapClosest(gym.increments.cableStackStep * factor, targetCableSteps);
+  const baseStep = nextUnit === "kg" ? 2.5 : 5;
+  return {
+    ...gym,
+    unitSystem: nextUnit,
+    increments: {
+      ...gym.increments,
+      dumbbellMax: nextDbMax,
+      dumbbellStep: baseStep,
+      cableStackStep: nextCableStep,
+      barbellMinPlatePair: baseStep,
+      machineStackStep: nextCableStep
+    }
+  };
+}
+
 function sanitizeGymList(list: GymProfile[]): GymProfile[] {
   const seen = new Set<string>();
   const out: GymProfile[] = [];
@@ -134,7 +230,28 @@ function formatWeight(kg: number | null | undefined, unit: "lb" | "kg"): string 
   return unit === "kg" ? `${Math.round(kg * 2) / 2} kg` : `${Math.round(kg * 2.20462262)} lb`;
 }
 
-/** Clean geometric training-split line icons (original ReelToRack Rack aesthetic) */
+function formatSetVolumeLabel(
+  setsCount: number,
+  firstSet:
+    | {
+        reps?: number | null;
+        duration_seconds?: number | null;
+        rep_range?: { start?: number | null; end?: number | null } | null;
+      }
+    | undefined
+): string {
+  if (!firstSet) return `${setsCount} × 10`;
+  if (firstSet.duration_seconds && firstSet.duration_seconds > 0) {
+    return `${setsCount} × ${firstSet.duration_seconds}s`;
+  }
+  if (firstSet.rep_range) {
+    const s = firstSet.rep_range.start ?? firstSet.reps ?? 8;
+    const e = firstSet.rep_range.end ?? s;
+    return s === e ? `${setsCount} × ${s}` : `${setsCount} × ${s}–${e}`;
+  }
+  return `${setsCount} × ${firstSet.reps ?? 10}`;
+}
+
 function SplitGlyph({ focus }: { focus: GymPlanFocus }) {
   if (focus === "push") {
     return (
@@ -179,7 +296,6 @@ function SplitGlyph({ focus }: { focus: GymPlanFocus }) {
   );
 }
 
-/** Crisp 46x46 Exercise / Equipment Glyph matching movement name */
 function ExerciseTileIcon({ name, isComplex }: { name: string; isComplex?: boolean }) {
   const lower = name.toLowerCase();
   if (isComplex || lower.includes("→") || lower.includes("complex")) {
@@ -189,7 +305,15 @@ function ExerciseTileIcon({ name, isComplex }: { name: string; isComplex?: boole
       </svg>
     );
   }
-  if (lower.includes("cable") || lower.includes("pulldown") || lower.includes("pushdown") || lower.includes("fly")) {
+  if (lower.includes("kettlebell")) {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M9 7V5a3 3 0 0 1 6 0v2" />
+        <circle cx="12" cy="14" r="6" />
+      </svg>
+    );
+  }
+  if (lower.includes("cable") || lower.includes("pulldown") || lower.includes("pushdown") || lower.includes("fly") || lower.includes("pec")) {
     return (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
         <path d="M6 3v18M18 3v18M6 6h12M9 12h6M12 6v12" />
@@ -231,20 +355,24 @@ export function ReelToRackStudio() {
   const [textInput, setTextInput] = useState("");
   const [pickedVideoFile, setPickedVideoFile] = useState<File | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const rackSheetRef = useRef<HTMLElement | null>(null);
 
   // Generate Mode
   const [focus, setFocus] = useState<GymPlanFocus>("upper");
   const [duration, setDuration] = useState<30 | 45 | 60>(45);
 
-  // Active Compiled Workout (Starts EMPTY — zero fake preloaded data!)
+  // Active Compiled Workout (Starts EMPTY unless restored from pre-OAuth draft)
   const [extract, setExtract] = useState<VideoWorkoutExtract | null>(null);
   const [plan, setPlan] = useState<CompiledRoutinePlan | null>(null);
   const [workoutTitle, setWorkoutTitle] = useState("");
+  const [titleTouched, setTitleTouched] = useState(false);
   const [slotOverrides, setSlotOverrides] = useState<Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">>({});
   const [customExTitles, setCustomExTitles] = useState<Record<number, string>>({});
   const [expandedSlotIdx, setExpandedSlotIdx] = useState<number | null>(null);
   const [editingSlotIdx, setEditingSlotIdx] = useState<number | null>(null);
   const [slotNameDraft, setSlotNameDraft] = useState("");
+  const [showAddMoveBar, setShowAddMoveBar] = useState(false);
+  const [addMoveInput, setAddMoveInput] = useState("");
 
   // Save to Hevy Modal
   const [showSaveModal, setShowSaveModal] = useState(false);
@@ -285,6 +413,31 @@ export function ReelToRackStudio() {
     }
   }, []);
 
+  const persistDraft = useCallback((draft: PersistedDraftWorkout | null) => {
+    try {
+      if (!draft) {
+        window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+      } else {
+        window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (extract && plan) {
+      persistDraft({
+        extract,
+        plan,
+        workoutTitle,
+        titleTouched,
+        slotOverrides,
+        customExTitles
+      });
+    }
+  }, [extract, plan, workoutTitle, titleTouched, slotOverrides, customExTitles, persistDraft]);
+
   const buildHeaders = useCallback(
     (json = true): Record<string, string> => {
       const h: Record<string, string> = {};
@@ -312,6 +465,82 @@ export function ReelToRackStudio() {
     }
   }, []);
 
+  const scrollToRackSheet = useCallback(() => {
+    setTimeout(() => {
+      rackSheetRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, 80);
+  }, []);
+
+  const applyWorkout = useCallback(
+    (nextExtract: VideoWorkoutExtract, nextPlan: CompiledRoutinePlan) => {
+      const cleanTitle = cleanArrows(nextPlan.hevyPostRoutinePayload.routine.title);
+      setExtract(nextExtract);
+      setPlan(nextPlan);
+      setSlotOverrides({});
+      setCustomExTitles({});
+      setExpandedSlotIdx(null);
+      setEditingSlotIdx(null);
+      setTitleTouched(false);
+      setWorkoutTitle(cleanTitle);
+      scrollToRackSheet();
+    },
+    [scrollToRackSheet]
+  );
+
+  const runUrlImport = useCallback(
+    async (rawUrl: string, targetGym: GymProfile) => {
+      if (!isValidVideoUrl(rawUrl)) {
+        setToast({
+          kind: "error",
+          text: "Enter a YouTube, Shorts, Instagram Reel, or TikTok link."
+        });
+        return;
+      }
+      setToast({ kind: "loading", text: "Importing workout..." });
+      try {
+        const res = await fetch("/api/video/extract", {
+          method: "POST",
+          headers: buildHeaders(true),
+          body: JSON.stringify({
+            url: rawUrl.trim(),
+            gymProfile: targetGym,
+            useShortNames: true
+          })
+        });
+        const data = (await res.json()) as {
+          status?: string;
+          extract?: VideoWorkoutExtract;
+          plan?: CompiledRoutinePlan;
+          captionHint?: string | null;
+          reason?: string;
+          error?: string;
+        };
+        if (data.status === "NEEDS_CLIP_UPLOAD") {
+          setShowTextBox(true);
+          if (data.captionHint?.trim()) {
+            setTextInput(data.captionHint.trim());
+          }
+          setToast({
+            kind: "error",
+            text:
+              data.reason ??
+              "Social post requires login — paste the Reel caption below or pick the saved .mp4 file."
+          });
+          return;
+        }
+        if (!res.ok || !data.extract || !data.plan) {
+          setToast({ kind: "error", text: data.error ?? "Could not import video." });
+          return;
+        }
+        applyWorkout(data.extract, data.plan);
+        setToast(null);
+      } catch {
+        setToast({ kind: "error", text: "Network error importing link." });
+      }
+    },
+    [applyWorkout, buildHeaders]
+  );
+
   useEffect(() => {
     const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
     const initialTheme: "light" | "dark" =
@@ -325,6 +554,25 @@ export function ReelToRackStudio() {
 
     const savedKey = window.sessionStorage.getItem(BYOK_STORAGE_KEY);
     if (savedKey) setByokKey(savedKey);
+
+    let restoredDraft = false;
+    try {
+      const draftRaw = window.sessionStorage.getItem(DRAFT_STORAGE_KEY);
+      if (draftRaw) {
+        const parsedDraft = JSON.parse(draftRaw) as PersistedDraftWorkout;
+        if (parsedDraft?.extract && parsedDraft?.plan) {
+          setExtract(parsedDraft.extract);
+          setPlan(parsedDraft.plan);
+          setWorkoutTitle(parsedDraft.workoutTitle || cleanArrows(parsedDraft.plan.hevyPostRoutinePayload.routine.title));
+          setTitleTouched(Boolean(parsedDraft.titleTouched));
+          setSlotOverrides(parsedDraft.slotOverrides ?? {});
+          setCustomExTitles(parsedDraft.customExTitles ?? {});
+          restoredDraft = true;
+        }
+      }
+    } catch {
+      // Ignore malformed draft
+    }
 
     let localGyms: GymProfile[] | null = null;
     let localActiveId: string | null = null;
@@ -349,13 +597,9 @@ export function ReelToRackStudio() {
 
     void (async () => {
       const sess = await refreshSession();
-      const merged = sanitizeGymList([
-        ...(localGyms ?? []),
-        ...(sess?.gyms ?? [])
-      ]);
+      const merged = sanitizeGymList([...(localGyms ?? []), ...(sess?.gyms ?? [])]);
       setGyms(merged);
-      const chosen =
-        merged.find((g) => g.id === localActiveId) ?? merged[0] ?? DEFAULT_MY_GYM;
+      const chosen = merged.find((g) => g.id === localActiveId) ?? merged[0] ?? DEFAULT_MY_GYM;
       setActiveGymId(chosen.id);
       persistGymsLocally(merged, chosen.id);
 
@@ -365,6 +609,10 @@ export function ReelToRackStudio() {
             kind: "success",
             text: `Connected as @${sess.username ?? "hevy"}`
           });
+          if (restoredDraft) {
+            setSyncMode("create");
+            setShowSaveModal(true);
+          }
         }
         const url = new URL(window.location.href);
         url.searchParams.delete("hevy");
@@ -372,8 +620,15 @@ export function ReelToRackStudio() {
       } else if (hevyParam) {
         setToast({ kind: "error", text: `Hevy connection error (${hevyParam})` });
       }
+
+      if (sharedUrl && isValidVideoUrl(sharedUrl)) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("sharedUrl");
+        window.history.replaceState({}, "", url.pathname + url.search);
+        await runUrlImport(sharedUrl, chosen);
+      }
     })();
-  }, [persistGymsLocally, refreshSession]);
+  }, [persistGymsLocally, refreshSession, runUrlImport]);
 
   const toggleTheme = () => {
     const next = theme === "light" ? "dark" : "light";
@@ -387,7 +642,9 @@ export function ReelToRackStudio() {
       targetExtract: VideoWorkoutExtract | null,
       targetGym: GymProfile,
       overrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">,
-      titles: Record<number, string>
+      titles: Record<number, string>,
+      keepEditedTitle = titleTouched,
+      currentTitle = workoutTitle
     ) => {
       if (!targetExtract) return;
       try {
@@ -399,72 +656,117 @@ export function ReelToRackStudio() {
             gymProfile: targetGym,
             slotResolutionOverrides: overrides,
             useShortNames: true,
+            customRoutineTitle: keepEditedTitle ? currentTitle : undefined,
             customExerciseTitles: titles
           })
         });
         const data = (await res.json()) as { plan?: CompiledRoutinePlan };
         if (res.ok && data.plan) {
+          setExtract(targetExtract);
           setPlan(data.plan);
-          setWorkoutTitle(cleanArrows(data.plan.hevyPostRoutinePayload.routine.title));
+          if (!keepEditedTitle) {
+            setWorkoutTitle(cleanArrows(data.plan.hevyPostRoutinePayload.routine.title));
+          }
         }
       } catch {
         // Keep current plan
       }
     },
-    [buildHeaders]
+    [buildHeaders, titleTouched, workoutTitle]
   );
 
-  const applyWorkout = (nextExtract: VideoWorkoutExtract, nextPlan: CompiledRoutinePlan) => {
-    setExtract(nextExtract);
-    setPlan(nextPlan);
-    setSlotOverrides({});
-    setCustomExTitles({});
-    setExpandedSlotIdx(null);
-    setEditingSlotIdx(null);
-    setWorkoutTitle(cleanArrows(nextPlan.hevyPostRoutinePayload.routine.title));
+  // Inline Rack Sheet Mutators (Sets, Reps/Duration, Weight, Remove, Add)
+  const handleMutateMovement = async (
+    slotIdx: number,
+    mutator: (m: ExtractedMovement) => ExtractedMovement
+  ) => {
+    if (!extract) return;
+    const nextMovements = extract.movements.map((m, idx) =>
+      idx === slotIdx ? mutator(m) : m
+    );
+    const nextExtract: VideoWorkoutExtract = { ...extract, movements: nextMovements };
+    await recompileForGym(nextExtract, activeGym, slotOverrides, customExTitles);
   };
 
-  const handleImportUrl = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isValidVideoUrl(urlInput)) {
-      setToast({ kind: "error", text: "Enter a YouTube, Shorts, Instagram Reel, or TikTok link." });
-      return;
+  const handleRemoveSlot = async (slotIdx: number) => {
+    if (!extract || extract.movements.length <= 1) return;
+    const nextMovements = extract.movements
+      .filter((_, idx) => idx !== slotIdx)
+      .map((m, idx) => ({ ...m, orderIndex: idx }));
+    const nextOverrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK"> = {};
+    const nextTitles: Record<number, string> = {};
+    for (const [kStr, val] of Object.entries(slotOverrides)) {
+      const k = Number(kStr);
+      if (k < slotIdx) nextOverrides[k] = val;
+      else if (k > slotIdx) nextOverrides[k - 1] = val;
     }
-    setToast({ kind: "loading", text: "Importing workout..." });
+    for (const [kStr, val] of Object.entries(customExTitles)) {
+      const k = Number(kStr);
+      if (k < slotIdx) nextTitles[k] = val;
+      else if (k > slotIdx) nextTitles[k - 1] = val;
+    }
+    setSlotOverrides(nextOverrides);
+    setCustomExTitles(nextTitles);
+    setExpandedSlotIdx(null);
+    setEditingSlotIdx(null);
+    const nextExtract: VideoWorkoutExtract = { ...extract, movements: nextMovements };
+    await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles);
+  };
+
+  const handleAppendMovementLine = async () => {
+    if (!extract || !addMoveInput.trim()) return;
+    setToast({ kind: "loading", text: "Adding movement..." });
     try {
       const res = await fetch("/api/video/extract", {
         method: "POST",
         headers: buildHeaders(true),
         body: JSON.stringify({
-          url: urlInput.trim(),
+          textPrompt: addMoveInput.trim(),
           gymProfile: activeGym,
           useShortNames: true
         })
       });
-      const data = (await res.json()) as {
-        status?: string;
-        extract?: VideoWorkoutExtract;
-        plan?: CompiledRoutinePlan;
-        reason?: string;
-        error?: string;
-      };
-      if (data.status === "NEEDS_CLIP_UPLOAD") {
-        setShowTextBox(true);
-        setToast({
-          kind: "error",
-          text: data.reason ?? "Social post requires login — select the saved .mp4 or paste text."
-        });
+      const data = (await res.json()) as { extract?: VideoWorkoutExtract; error?: string };
+      if (!res.ok || !data.extract?.movements?.length) {
+        setToast({ kind: "error", text: data.error ?? "Could not recognize exercise." });
         return;
       }
-      if (!res.ok || !data.extract || !data.plan) {
-        setToast({ kind: "error", text: data.error ?? "Could not import video." });
-        return;
-      }
-      applyWorkout(data.extract, data.plan);
+      const combined = [...extract.movements, ...data.extract.movements]
+        .slice(0, 15)
+        .map((m, idx) => ({ ...m, orderIndex: idx }));
+      const nextExtract: VideoWorkoutExtract = { ...extract, movements: combined };
+      setAddMoveInput("");
+      setShowAddMoveBar(false);
+      await recompileForGym(nextExtract, activeGym, slotOverrides, customExTitles);
       setToast(null);
     } catch {
-      setToast({ kind: "error", text: "Network error importing link." });
+      setToast({ kind: "error", text: "Network error." });
     }
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (!clip.trim()) {
+        setToast({ kind: "error", text: "Clipboard is empty." });
+        return;
+      }
+      const trimmed = clip.trim();
+      if (isValidVideoUrl(trimmed)) {
+        setUrlInput(trimmed);
+        await runUrlImport(trimmed, activeGym);
+      } else {
+        setTextInput(trimmed);
+        setShowTextBox(true);
+      }
+    } catch {
+      setToast({ kind: "error", text: "Clipboard permission blocked — paste directly into the box." });
+    }
+  };
+
+  const handleImportUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runUrlImport(urlInput, activeGym);
   };
 
   const handleExtractVideoFile = async () => {
@@ -712,12 +1014,15 @@ export function ReelToRackStudio() {
       return;
     }
     const base = GYM_PRESETS.find((p) => p.id === presetId) ?? DEFAULT_MY_GYM;
-    const created: GymProfile = {
-      ...base,
-      id: `gym-${Date.now().toString(36)}`,
-      name: clean.slice(0, 48),
-      source: "custom"
-    };
+    const created: GymProfile = convertGymUnitSystem(
+      {
+        ...base,
+        id: `gym-${Date.now().toString(36)}`,
+        name: clean.slice(0, 48),
+        source: "custom"
+      },
+      activeGym.unitSystem
+    );
     setShowAddGym(false);
     setNewGymName("");
     await saveGymUpdate(created);
@@ -738,9 +1043,11 @@ export function ReelToRackStudio() {
   const folders = sessionState?.existingHevyFolders ?? [];
   const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f.title])), [folders]);
   const missingCount = useMemo(
-    () => EQUIPMENT_ITEMS.filter((i) => !activeGym.specificHardware[i.key]).length,
+    () => EQUIPMENT_GRID_ITEMS.filter((i) => !isEquipmentItemEnabled(activeGym, i)).length,
     [activeGym]
   );
+  const dbCapChoices = activeGym.unitSystem === "kg" ? DB_CAPS_KG : DB_CAPS_LB;
+  const cableStepChoices = activeGym.unitSystem === "kg" ? CABLE_STEPS_KG : CABLE_STEPS_LB;
 
   return (
     <div className="app-shell">
@@ -848,7 +1155,7 @@ export function ReelToRackStudio() {
 
       <main className="main-stack">
         {/* =============================================================== */}
-        {/* TAB 1: WORKOUT (Import Link/Clip OR Lyfta-Style Generate)       */}
+        {/* TAB 1: WORKOUT                                                  */}
         {/* =============================================================== */}
         {activeTab === "workout" && (
           <>
@@ -890,7 +1197,7 @@ export function ReelToRackStudio() {
                     <input
                       type="url"
                       className="input-box"
-                      placeholder="YouTube or Instagram Reel link"
+                      placeholder="YouTube, Shorts, IG Reel, or TikTok link"
                       value={urlInput}
                       onChange={(e) => setUrlInput(e.target.value)}
                     />
@@ -904,6 +1211,18 @@ export function ReelToRackStudio() {
                   </form>
 
                   <div className="filter-pills">
+                    <button
+                      type="button"
+                      className="pill-chip"
+                      onClick={() => void handlePasteFromClipboard()}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <rect x="9" y="9" width="13" height="13" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                      <span>Paste</span>
+                    </button>
+
                     <input
                       ref={videoInputRef}
                       type="file"
@@ -923,7 +1242,7 @@ export function ReelToRackStudio() {
                         <rect x="2" y="4" width="20" height="16" rx="3" />
                         <polygon points="10 9 15 12 10 15 10 9" />
                       </svg>
-                      <span>{pickedVideoFile ? pickedVideoFile.name.slice(0, 22) : "Video file"}</span>
+                      <span>{pickedVideoFile ? pickedVideoFile.name.slice(0, 20) : "Video file"}</span>
                     </button>
 
                     <button
@@ -935,6 +1254,21 @@ export function ReelToRackStudio() {
                         <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
                       </svg>
                       <span>Paste text</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="pill-chip"
+                      onClick={() => setActiveTab("gym")}
+                      title="Active gym profile"
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11" />
+                      </svg>
+                      <span>
+                        {activeGym.name}
+                        {missingCount > 0 ? ` · ${missingCount} off` : ""}
+                      </span>
                     </button>
 
                     {pickedVideoFile && (
@@ -962,7 +1296,7 @@ export function ReelToRackStudio() {
                     <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
                       <textarea
                         className="textarea-box"
-                        placeholder="e.g. Deadlift -> Hang Clean -> OHP 4x5, Incline DB Press 3x10"
+                        placeholder="e.g. Deadlift -> Hang Clean -> OHP 4x5, Incline DB Press 3x10, Plank 3x60s"
                         value={textInput}
                         onChange={(e) => setTextInput(e.target.value)}
                       />
@@ -979,7 +1313,6 @@ export function ReelToRackStudio() {
                 </>
               ) : (
                 <>
-                  {/* Lyfta-Style Compact Filter Pills */}
                   <div className="filter-pills">
                     {([30, 45, 60] as const).map((mins) => (
                       <button
@@ -999,11 +1332,13 @@ export function ReelToRackStudio() {
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11" />
                       </svg>
-                      <span>{activeGym.name}</span>
+                      <span>
+                        {activeGym.name}
+                        {missingCount > 0 ? ` · ${missingCount} off` : ""}
+                      </span>
                     </button>
                   </div>
 
-                  {/* Split Selector Grid */}
                   <div className="split-grid">
                     {MUSCLE_TILES.map((m) => (
                       <button
@@ -1034,16 +1369,19 @@ export function ReelToRackStudio() {
               )}
             </section>
 
-            {/* Lyfta-Inspired Clean Exercise List (Only Rendered When Active) */}
-            {plan && (
-              <section className="card">
+            {/* Compiled Numbered Rack Sheet */}
+            {plan && extract && (
+              <section ref={rackSheetRef} className="card">
                 <div className="workout-title-row">
                   <input
                     type="text"
                     aria-label="Workout Title"
                     className="workout-title-input"
                     value={workoutTitle}
-                    onChange={(e) => setWorkoutTitle(e.target.value)}
+                    onChange={(e) => {
+                      setTitleTouched(true);
+                      setWorkoutTitle(e.target.value);
+                    }}
                   />
                   <button
                     type="button"
@@ -1053,6 +1391,7 @@ export function ReelToRackStudio() {
                     onClick={() => {
                       setPlan(null);
                       setExtract(null);
+                      persistDraft(null);
                     }}
                   >
                     ×
@@ -1060,19 +1399,20 @@ export function ReelToRackStudio() {
                 </div>
 
                 <div className="count-subtitle">
-                  Rack Sheet · {plan.slots.length} Movements
+                  Rack Sheet · {plan.slots.length}{" "}
+                  {plan.slots.length === 1 ? "Movement" : "Movements"}
                 </div>
 
                 <div className="exercise-rows">
                   {plan.slots.map((slot) => {
                     const ex = plan.hevyPostRoutinePayload.routine.exercises[slot.slotIndex];
+                    const mov = extract.movements[slot.slotIndex];
                     const sets = ex?.sets.filter((s) => s.type !== "warmup") ?? [];
                     const first = sets[0];
-                    const reps = first?.rep_range
-                      ? `${first.rep_range.start ?? first.reps ?? 8}–${first.rep_range.end ?? 12}`
-                      : `${first?.reps ?? 10}`;
+                    const volLabel = formatSetVolumeLabel(sets.length, first);
                     const wt = formatWeight(first?.weight_kg, activeGym.unitSystem);
                     const expanded = expandedSlotIdx === slot.slotIndex;
+                    const stepUnit = slot.hardwareStepInGymUnit || (activeGym.unitSystem === "kg" ? 2.5 : 5);
 
                     return (
                       <div key={slot.slotIndex} className="exercise-row">
@@ -1088,7 +1428,7 @@ export function ReelToRackStudio() {
                             <div className="ex-name">{cleanArrows(slot.finalDisplayName)}</div>
                             <div className="ex-meta tnum">
                               <span>
-                                {sets.length} × {reps}
+                                {volLabel}
                                 {wt ? ` · ${wt}` : ""}
                               </span>
                               {slot.gymSwapApplied && (
@@ -1116,7 +1456,7 @@ export function ReelToRackStudio() {
                           </svg>
                         </div>
 
-                        {expanded && (
+                        {expanded && mov && (
                           <div className="ex-drawer">
                             {slot.gymSwapApplied && (
                               <div style={{ color: "var(--warn)", fontWeight: 600 }}>
@@ -1126,6 +1466,160 @@ export function ReelToRackStudio() {
                             {slot.pinnedExerciseNotes && (
                               <div>{cleanArrows(slot.pinnedExerciseNotes)}</div>
                             )}
+
+                            {/* Compact Inline Set / Rep / Load Steppers */}
+                            <div className="stepper-row">
+                              <div className="stepper-group">
+                                <button
+                                  type="button"
+                                  className="stepper-btn"
+                                  aria-label="Decrease sets"
+                                  onClick={() =>
+                                    void handleMutateMovement(slot.slotIndex, (m) => ({
+                                      ...m,
+                                      workingSets: Math.max(1, m.workingSets - 1)
+                                    }))
+                                  }
+                                >
+                                  −
+                                </button>
+                                <span className="stepper-val">{mov.workingSets} sets</span>
+                                <button
+                                  type="button"
+                                  className="stepper-btn"
+                                  aria-label="Increase sets"
+                                  onClick={() =>
+                                    void handleMutateMovement(slot.slotIndex, (m) => ({
+                                      ...m,
+                                      workingSets: Math.min(8, m.workingSets + 1)
+                                    }))
+                                  }
+                                >
+                                  +
+                                </button>
+                              </div>
+
+                              {mov.durationSeconds ? (
+                                <div className="stepper-group">
+                                  <button
+                                    type="button"
+                                    className="stepper-btn"
+                                    aria-label="Decrease duration"
+                                    onClick={() =>
+                                      void handleMutateMovement(slot.slotIndex, (m) => ({
+                                        ...m,
+                                        durationSeconds: Math.max(15, (m.durationSeconds ?? 60) - 15)
+                                      }))
+                                    }
+                                  >
+                                    −
+                                  </button>
+                                  <span className="stepper-val">{mov.durationSeconds}s</span>
+                                  <button
+                                    type="button"
+                                    className="stepper-btn"
+                                    aria-label="Increase duration"
+                                    onClick={() =>
+                                      void handleMutateMovement(slot.slotIndex, (m) => ({
+                                        ...m,
+                                        durationSeconds: Math.min(300, (m.durationSeconds ?? 60) + 15)
+                                      }))
+                                    }
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="stepper-group">
+                                  <button
+                                    type="button"
+                                    className="stepper-btn"
+                                    aria-label="Decrease reps"
+                                    onClick={() =>
+                                      void handleMutateMovement(slot.slotIndex, (m) => {
+                                        const s = Math.max(1, (m.repRange?.start ?? 8) - 1);
+                                        const e = Math.max(s, (m.repRange?.end ?? s) - 1);
+                                        return { ...m, repRange: { start: s, end: e } };
+                                      })
+                                    }
+                                  >
+                                    −
+                                  </button>
+                                  <span className="stepper-val">
+                                    {mov.repRange?.start === mov.repRange?.end
+                                      ? `${mov.repRange?.start ?? 10} reps`
+                                      : `${mov.repRange?.start ?? 8}–${mov.repRange?.end ?? 12} reps`}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="stepper-btn"
+                                    aria-label="Increase reps"
+                                    onClick={() =>
+                                      void handleMutateMovement(slot.slotIndex, (m) => {
+                                        const s = Math.min(50, (m.repRange?.start ?? 8) + 1);
+                                        const e = Math.min(50, Math.max(s, (m.repRange?.end ?? 12) + 1));
+                                        return { ...m, repRange: { start: s, end: e } };
+                                      })
+                                    }
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              )}
+
+                              {mov.exerciseType !== "duration" && (
+                                <div className="stepper-group">
+                                  <button
+                                    type="button"
+                                    className="stepper-btn"
+                                    aria-label="Decrease weight"
+                                    onClick={() =>
+                                      void handleMutateMovement(slot.slotIndex, (m) => {
+                                        const cur =
+                                          slot.quantizedDisplayLoad?.value ??
+                                          m.prescribedLoad?.value ??
+                                          0;
+                                        const nextVal = Math.max(0, cur - stepUnit);
+                                        return {
+                                          ...m,
+                                          prescribedLoad:
+                                            nextVal <= 0
+                                              ? null
+                                              : { value: nextVal, unit: activeGym.unitSystem }
+                                        };
+                                      })
+                                    }
+                                  >
+                                    −
+                                  </button>
+                                  <span className="stepper-val">{wt ?? "BW"}</span>
+                                  <button
+                                    type="button"
+                                    className="stepper-btn"
+                                    aria-label="Increase weight"
+                                    onClick={() =>
+                                      void handleMutateMovement(slot.slotIndex, (m) => {
+                                        const cur =
+                                          slot.quantizedDisplayLoad?.value ??
+                                          m.prescribedLoad?.value ??
+                                          0;
+                                        const nextVal = cur + stepUnit;
+                                        return {
+                                          ...m,
+                                          exerciseType: "weight_reps",
+                                          prescribedLoad: {
+                                            value: nextVal,
+                                            unit: activeGym.unitSystem
+                                          }
+                                        };
+                                      })
+                                    }
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              )}
+                            </div>
 
                             {editingSlotIdx === slot.slotIndex ? (
                               <div style={{ display: "flex", gap: 6 }}>
@@ -1140,9 +1634,24 @@ export function ReelToRackStudio() {
                                   type="button"
                                   className="pill-chip primary"
                                   onClick={() => {
+                                    const trimmed = slotNameDraft.trim();
+                                    if (!trimmed) return;
+                                    const dup = plan.slots.some(
+                                      (s) =>
+                                        s.slotIndex !== slot.slotIndex &&
+                                        cleanArrows(s.finalDisplayName).toLowerCase() ===
+                                          trimmed.toLowerCase()
+                                    );
+                                    if (dup) {
+                                      setToast({
+                                        kind: "error",
+                                        text: "An exercise with that name is already in this routine."
+                                      });
+                                      return;
+                                    }
                                     const next = {
                                       ...customExTitles,
-                                      [slot.slotIndex]: slotNameDraft.trim()
+                                      [slot.slotIndex]: trimmed
                                     };
                                     setCustomExTitles(next);
                                     setEditingSlotIdx(null);
@@ -1150,6 +1659,14 @@ export function ReelToRackStudio() {
                                   }}
                                 >
                                   Save
+                                </button>
+                                <button
+                                  type="button"
+                                  className="circle-btn"
+                                  aria-label="Cancel rename"
+                                  onClick={() => setEditingSlotIdx(null)}
+                                >
+                                  ×
                                 </button>
                               </div>
                             ) : (
@@ -1198,6 +1715,15 @@ export function ReelToRackStudio() {
                                     Use Custom Move
                                   </button>
                                 )}
+                                {plan.slots.length > 1 && (
+                                  <button
+                                    type="button"
+                                    className="pill-chip danger"
+                                    onClick={() => void handleRemoveSlot(slot.slotIndex)}
+                                  >
+                                    Remove
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -1207,7 +1733,56 @@ export function ReelToRackStudio() {
                   })}
                 </div>
 
-                <div style={{ marginTop: 16 }}>
+                {/* Quiet + Add Exercise Bar */}
+                <div style={{ marginTop: 10 }}>
+                  {showAddMoveBar ? (
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input
+                        type="text"
+                        className="input-box"
+                        style={{ height: 38 }}
+                        placeholder="e.g. Plank 3x60s or Face Pull 3x15"
+                        value={addMoveInput}
+                        onChange={(e) => setAddMoveInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleAppendMovementLine();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="pill-chip primary"
+                        style={{ height: 38 }}
+                        onClick={() => void handleAppendMovementLine()}
+                      >
+                        Add
+                      </button>
+                      <button
+                        type="button"
+                        className="circle-btn"
+                        style={{ height: 38, width: 38 }}
+                        onClick={() => {
+                          setShowAddMoveBar(false);
+                          setAddMoveInput("");
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="pill-chip"
+                      onClick={() => setShowAddMoveBar(true)}
+                    >
+                      + Add exercise
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ marginTop: 14 }}>
                   {isConnected ? (
                     <button
                       type="button"
@@ -1232,24 +1807,31 @@ export function ReelToRackStudio() {
         )}
 
         {/* =============================================================== */}
-        {/* TAB 2: ROUTINES (Clean Live Hevy List)                          */}
+        {/* TAB 2: ROUTINES                                                 */}
         {/* =============================================================== */}
         {activeTab === "routines" && (
           <section className="card">
             <div className="workout-title-row">
               <h1 style={{ fontSize: 20, fontWeight: 750 }}>Routines</h1>
-              {isConnected && (
-                <button
-                  type="button"
-                  className="circle-btn"
-                  aria-label="Refresh routines"
-                  onClick={() => void refreshSession()}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
-                  </svg>
-                </button>
-              )}
+              <div style={{ display: "flex", gap: 6 }}>
+                {isConnected && (
+                  <>
+                    <a href="https://hevy.com" target="_blank" rel="noopener noreferrer" className="pill-chip">
+                      Open Hevy
+                    </a>
+                    <button
+                      type="button"
+                      className="circle-btn"
+                      aria-label="Refresh routines"
+                      onClick={() => void refreshSession()}
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+                      </svg>
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
             {!isConnected ? (
@@ -1292,9 +1874,9 @@ export function ReelToRackStudio() {
                           </button>
                         </div>
                       ) : (
-                        <div className="exercise-main">
-                          <div className="ex-icon-tile">
-                            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <div className="exercise-main" style={{ cursor: "default" }}>
+                          <div className="rack-num">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                               <rect x="3" y="4" width="18" height="6" rx="1.5" />
                               <rect x="3" y="14" width="18" height="6" rx="1.5" />
                             </svg>
@@ -1351,7 +1933,7 @@ export function ReelToRackStudio() {
         )}
 
         {/* =============================================================== */}
-        {/* TAB 3: GYM (Visual Equipment Tiles — Zero Duplicate Spam)       */}
+        {/* TAB 3: GYM (16-Tile Visual Grid + Unit-Aware DB & Stack Steps)  */}
         {/* =============================================================== */}
         {activeTab === "gym" && (
           <section className="card">
@@ -1370,8 +1952,18 @@ export function ReelToRackStudio() {
                     className="pill-chip primary"
                     onClick={() => {
                       const clean = gymNameDraft.trim();
+                      if (!clean) return;
+                      const dup = gyms.some(
+                        (g) =>
+                          g.id !== activeGym.id &&
+                          g.name.trim().toLowerCase() === clean.toLowerCase()
+                      );
+                      if (dup) {
+                        setToast({ kind: "error", text: "A gym with that name already exists." });
+                        return;
+                      }
                       setIsRenamingGym(false);
-                      if (clean) void saveGymUpdate({ ...activeGym, name: clean.slice(0, 48) });
+                      void saveGymUpdate({ ...activeGym, name: clean.slice(0, 48) });
                     }}
                   >
                     Save
@@ -1418,7 +2010,6 @@ export function ReelToRackStudio() {
               )}
             </div>
 
-            {/* Gym Switcher Pills */}
             <div className="filter-pills" style={{ marginTop: 6 }}>
               {gyms.map((g) => (
                 <button
@@ -1499,25 +2090,33 @@ export function ReelToRackStudio() {
               </div>
             )}
 
-            {/* Compact Dumbbell Cap & Stack Step Pills */}
+            {/* Unit-Aware Dumbbell Cap & Cable Stack Step Pills */}
             <div className="filter-pills" style={{ marginTop: 14 }}>
               <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)" }}>
                 MAX DB
               </span>
-              {[50, 60, 75, 80, 100, 120].map((cap) => (
+              {dbCapChoices.map((cap) => (
                 <button
                   key={cap}
                   type="button"
-                  className={`pill-chip tnum ${activeGym.increments.dumbbellMax === cap ? "active" : ""}`}
+                  className={`pill-chip tnum ${
+                    activeGym.availableCategories.includes("dumbbell") &&
+                    activeGym.increments.dumbbellMax === cap
+                      ? "active"
+                      : ""
+                  }`}
                   style={{ height: 30, padding: "0 10px" }}
                   onClick={() =>
                     void saveGymUpdate({
                       ...activeGym,
+                      availableCategories: Array.from(
+                        new Set([...activeGym.availableCategories, "dumbbell"])
+                      ),
                       increments: { ...activeGym.increments, dumbbellMax: cap }
                     })
                   }
                 >
-                  {cap}
+                  {cap} {activeGym.unitSystem}
                 </button>
               ))}
             </div>
@@ -1526,7 +2125,7 @@ export function ReelToRackStudio() {
               <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)" }}>
                 CABLE STEP
               </span>
-              {[5, 10, 15].map((step) => (
+              {cableStepChoices.map((step) => (
                 <button
                   key={step}
                   type="button"
@@ -1544,7 +2143,7 @@ export function ReelToRackStudio() {
               ))}
             </div>
 
-            {/* Visual Equipment Grid */}
+            {/* 16-Tile Visual Equipment Grid */}
             <div
               style={{
                 fontSize: 12,
@@ -1556,22 +2155,14 @@ export function ReelToRackStudio() {
               EQUIPMENT
             </div>
             <div className="equip-grid">
-              {EQUIPMENT_ITEMS.map((item) => {
-                const on = activeGym.specificHardware[item.key];
+              {EQUIPMENT_GRID_ITEMS.map((item) => {
+                const on = isEquipmentItemEnabled(activeGym, item);
                 return (
                   <button
-                    key={item.key}
+                    key={item.id}
                     type="button"
                     className={`equip-tile ${!on ? "missing" : ""}`}
-                    onClick={() =>
-                      void saveGymUpdate({
-                        ...activeGym,
-                        specificHardware: {
-                          ...activeGym.specificHardware,
-                          [item.key]: !on
-                        }
-                      })
-                    }
+                    onClick={() => void saveGymUpdate(toggleEquipmentItem(activeGym, item))}
                   >
                     <ExerciseTileIcon name={item.label} />
                     <span style={{ fontSize: 13.5, fontWeight: 650 }}>{item.label}</span>
@@ -1811,7 +2402,7 @@ export function ReelToRackStudio() {
               </div>
             </div>
 
-            {/* Weight Units */}
+            {/* Weight Units (Converts MAX DB & CABLE STEP cleanly!) */}
             <div className="settings-row">
               <div className="settings-label">Units</div>
               <div style={{ display: "flex", gap: 6 }}>
@@ -1820,7 +2411,7 @@ export function ReelToRackStudio() {
                     key={u}
                     type="button"
                     className={`pill-chip ${activeGym.unitSystem === u ? "active" : ""}`}
-                    onClick={() => void saveGymUpdate({ ...activeGym, unitSystem: u })}
+                    onClick={() => void saveGymUpdate(convertGymUnitSystem(activeGym, u))}
                   >
                     {u}
                   </button>
@@ -1840,6 +2431,20 @@ export function ReelToRackStudio() {
                   value={byokKey}
                   onChange={(e) => setByokKey(e.target.value)}
                 />
+                {byokKey.trim() && (
+                  <button
+                    type="button"
+                    className="pill-chip"
+                    style={{ height: 40 }}
+                    onClick={() => {
+                      setByokKey("");
+                      window.sessionStorage.removeItem(BYOK_STORAGE_KEY);
+                      setToast({ kind: "success", text: "Cleared Gemini API key" });
+                    }}
+                  >
+                    Clear
+                  </button>
+                )}
                 <button
                   type="button"
                   className="pill-chip primary"
@@ -1847,6 +2452,7 @@ export function ReelToRackStudio() {
                   onClick={() => {
                     if (byokKey.trim()) {
                       window.sessionStorage.setItem(BYOK_STORAGE_KEY, byokKey.trim());
+                      setToast({ kind: "success", text: "Saved Gemini API key" });
                     } else {
                       window.sessionStorage.removeItem(BYOK_STORAGE_KEY);
                     }
@@ -1860,7 +2466,14 @@ export function ReelToRackStudio() {
 
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-muted)" }}>
               <span>Active gym: {activeGym.name}{missingCount > 0 ? ` (${missingCount} off)` : ""}</span>
-              <a href="/privacy" style={{ textDecoration: "underline" }}>Privacy</a>
+              <a
+                href="/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ textDecoration: "underline" }}
+              >
+                Privacy
+              </a>
             </div>
           </div>
         </div>

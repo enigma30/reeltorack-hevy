@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Linking as RNLinking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,13 +14,14 @@ import {
   View
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import * as Linking from "expo-linking";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Svg, { Circle, Path, Polygon, Rect } from "react-native-svg";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -70,12 +73,31 @@ interface GymProfile {
   scanNotes: string[];
 }
 
+interface ExtractedMovementItem {
+  orderIndex: number;
+  rawName: string;
+  workingSets: number;
+  repRange: { start: number; end: number } | null;
+  durationSeconds: number | null;
+  exerciseType?: string;
+  prescribedLoad?: { value: number; unit: "lb" | "kg" } | null;
+  [key: string]: unknown;
+}
+
+interface VideoExtract {
+  routineTitle: string;
+  movements: ExtractedMovementItem[];
+  [key: string]: unknown;
+}
+
 interface CompiledSlot {
   slotIndex: number;
   originalMovementName: string;
   finalDisplayName: string;
   resolution: "NATIVE_MATCH" | "CUSTOM_MINT" | "NATIVE_FALLBACK";
   pinnedExerciseNotes: string;
+  hardwareStepInGymUnit?: number;
+  quantizedDisplayLoad?: { value: number; unit: "lb" | "kg"; weightKg: number } | null;
   complexMultiplier?: number;
   fallbackNativeTemplate?: { id: string; title: string } | null;
   gymSwapApplied?: { reason: string } | null;
@@ -85,6 +107,7 @@ interface RoutineSetWrite {
   type: string;
   weight_kg: number | null;
   reps: number | null;
+  duration_seconds?: number | null;
   rep_range?: { start: number | null; end: number | null } | null;
 }
 
@@ -99,11 +122,6 @@ interface CompiledPlan {
       }>;
     };
   };
-}
-
-interface VideoExtract {
-  routineTitle: string;
-  [key: string]: unknown;
 }
 
 interface ExistingHevyRoutine {
@@ -236,22 +254,33 @@ const QUICK_GYM_TEMPLATES: Record<"office" | "hotel" | "home", Partial<GymProfil
   }
 };
 
-const EQUIPMENT_ITEMS: ReadonlyArray<{ key: HardwareKey; label: string }> = [
-  { key: "barbell_olympic", label: "Barbell" },
-  { key: "ez_curl_bar", label: "EZ-Bar" },
-  { key: "trap_bar", label: "Trap Bar" },
-  { key: "adjustable_bench", label: "Bench" },
-  { key: "dual_adjustable_cable", label: "Cables" },
-  { key: "lat_pulldown_station", label: "Lat Pulldown" },
-  { key: "seated_row_cable", label: "Cable Row" },
-  { key: "smith_machine", label: "Smith" },
-  { key: "leg_press", label: "Leg Press" },
-  { key: "hack_or_pendulum_squat", label: "Hack Squat" },
-  { key: "leg_extension_curl", label: "Leg Ext / Curl" },
-  { key: "pec_deck_fly", label: "Pec Deck" },
-  { key: "pullup_bar", label: "Pull-Up Bar" },
-  { key: "dip_bars", label: "Dip Bars" }
+type EquipmentGridEntry =
+  | { id: string; label: string; mode: "category"; category: "dumbbell" | "kettlebell" }
+  | { id: string; label: string; mode: "hardware"; key: HardwareKey };
+
+const EQUIPMENT_GRID_ITEMS: ReadonlyArray<EquipmentGridEntry> = [
+  { id: "cat-dumbbell", label: "Dumbbells", mode: "category", category: "dumbbell" },
+  { id: "cat-kettlebell", label: "Kettlebells", mode: "category", category: "kettlebell" },
+  { id: "hw-barbell", label: "Barbell", mode: "hardware", key: "barbell_olympic" },
+  { id: "hw-ez", label: "EZ-Bar", mode: "hardware", key: "ez_curl_bar" },
+  { id: "hw-trap", label: "Trap Bar", mode: "hardware", key: "trap_bar" },
+  { id: "hw-bench", label: "Bench", mode: "hardware", key: "adjustable_bench" },
+  { id: "hw-cables", label: "Cables", mode: "hardware", key: "dual_adjustable_cable" },
+  { id: "hw-pulldown", label: "Lat Pulldown", mode: "hardware", key: "lat_pulldown_station" },
+  { id: "hw-row", label: "Cable Row", mode: "hardware", key: "seated_row_cable" },
+  { id: "hw-smith", label: "Smith", mode: "hardware", key: "smith_machine" },
+  { id: "hw-legpress", label: "Leg Press", mode: "hardware", key: "leg_press" },
+  { id: "hw-hacksquat", label: "Hack Squat", mode: "hardware", key: "hack_or_pendulum_squat" },
+  { id: "hw-legcurl", label: "Leg Ext / Curl", mode: "hardware", key: "leg_extension_curl" },
+  { id: "hw-pecdeck", label: "Pec Deck", mode: "hardware", key: "pec_deck_fly" },
+  { id: "hw-pullup", label: "Pull-Up Bar", mode: "hardware", key: "pullup_bar" },
+  { id: "hw-dip", label: "Dip Bars", mode: "hardware", key: "dip_bars" }
 ];
+
+const DB_CAPS_LB = [35, 50, 60, 75, 100, 120] as const;
+const DB_CAPS_KG = [15, 20, 25, 30, 40, 50] as const;
+const CABLE_STEPS_LB = [5, 10, 15] as const;
+const CABLE_STEPS_KG = [2.5, 5, 7.5] as const;
 
 const MUSCLE_TILES: ReadonlyArray<{ id: PlanFocus; label: string }> = [
   { id: "push", label: "Push" },
@@ -282,6 +311,79 @@ function isProtectedRoutine(r: ExistingHevyRoutine): boolean {
   return r.title.trim().toLowerCase() === "all" || r.exerciseCount >= 25;
 }
 
+function isEquipmentItemEnabled(gym: GymProfile, item: EquipmentGridEntry): boolean {
+  if (item.mode === "category") {
+    if (item.category === "dumbbell") {
+      return gym.availableCategories.includes("dumbbell") && gym.increments.dumbbellMax > 0;
+    }
+    return gym.availableCategories.includes(item.category);
+  }
+  return Boolean(gym.specificHardware[item.key]);
+}
+
+function toggleEquipmentItem(gym: GymProfile, item: EquipmentGridEntry): GymProfile {
+  if (item.mode === "category") {
+    const enabled = isEquipmentItemEnabled(gym, item);
+    const nextCats = enabled
+      ? gym.availableCategories.filter((c) => c !== item.category)
+      : Array.from(new Set([...gym.availableCategories, item.category]));
+    const defaultMax = gym.unitSystem === "kg" ? 40 : 100;
+    return {
+      ...gym,
+      availableCategories: nextCats,
+      increments:
+        item.category === "dumbbell" && !enabled && gym.increments.dumbbellMax <= 0
+          ? { ...gym.increments, dumbbellMax: defaultMax }
+          : gym.increments
+    };
+  }
+  return {
+    ...gym,
+    specificHardware: {
+      ...gym.specificHardware,
+      [item.key]: !gym.specificHardware[item.key]
+    }
+  };
+}
+
+function snapClosest(val: number, choices: readonly number[]): number {
+  let best = choices[0]!;
+  let bestDiff = Math.abs(val - best);
+  for (const c of choices) {
+    const d = Math.abs(val - c);
+    if (d < bestDiff) {
+      best = c;
+      bestDiff = d;
+    }
+  }
+  return best;
+}
+
+function convertGymUnitSystem(gym: GymProfile, nextUnit: "lb" | "kg"): GymProfile {
+  if (gym.unitSystem === nextUnit) return gym;
+  const factor = nextUnit === "kg" ? 0.45359237 : 2.20462262;
+  const targetDbCaps = nextUnit === "kg" ? DB_CAPS_KG : DB_CAPS_LB;
+  const targetCableSteps = nextUnit === "kg" ? CABLE_STEPS_KG : CABLE_STEPS_LB;
+  const nextDbMax =
+    gym.increments.dumbbellMax <= 0
+      ? 0
+      : snapClosest(gym.increments.dumbbellMax * factor, targetDbCaps);
+  const nextCableStep = snapClosest(gym.increments.cableStackStep * factor, targetCableSteps);
+  const baseStep = nextUnit === "kg" ? 2.5 : 5;
+  return {
+    ...gym,
+    unitSystem: nextUnit,
+    increments: {
+      ...gym.increments,
+      dumbbellMax: nextDbMax,
+      dumbbellStep: baseStep,
+      cableStackStep: nextCableStep,
+      barbellMinPlatePair: baseStep,
+      machineStackStep: nextCableStep
+    }
+  };
+}
+
 function sanitizeGymList(list: GymProfile[]): GymProfile[] {
   const seen = new Set<string>();
   const out: GymProfile[] = [];
@@ -300,18 +402,17 @@ function formatWeight(kg: number | null | undefined, unit: "lb" | "kg"): string 
   return unit === "kg" ? `${Math.round(kg * 2) / 2} kg` : `${Math.round(kg * 2.20462262)} lb`;
 }
 
-async function fetchWithTimeout(
-  url: string,
-  init?: RequestInit,
-  timeoutMs = 15000
-): Promise<Response> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
-  } finally {
-    clearTimeout(timer);
+function formatSetVolumeLabel(setsCount: number, firstSet: RoutineSetWrite | undefined): string {
+  if (!firstSet) return `${setsCount} × 10`;
+  if (firstSet.duration_seconds && firstSet.duration_seconds > 0) {
+    return `${setsCount} × ${firstSet.duration_seconds}s`;
   }
+  if (firstSet.rep_range) {
+    const s = firstSet.rep_range.start ?? firstSet.reps ?? 8;
+    const e = firstSet.rep_range.end ?? s;
+    return s === e ? `${setsCount} × ${s}` : `${setsCount} × ${s}–${e}`;
+  }
+  return `${setsCount} × ${firstSet.reps ?? 10}`;
 }
 
 async function readSecureItem(key: string): Promise<string | null> {
@@ -332,7 +433,6 @@ async function writeSecureItem(key: string, value: string | null): Promise<void>
   }
 }
 
-/** Clean geometric training-split line icons (original ReelToRack Rack aesthetic) */
 function SplitGlyph({ focus, color }: { focus: PlanFocus; color: string }) {
   if (focus === "push") {
     return (
@@ -386,6 +486,14 @@ function ExerciseGlyph({ name, color, isComplex }: { name: string; color: string
       </Svg>
     );
   }
+  if (lower.includes("kettlebell")) {
+    return (
+      <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2}>
+        <Path d="M9 7V5a3 3 0 0 1 6 0v2" />
+        <Circle cx={12} cy={14} r={6} />
+      </Svg>
+    );
+  }
   if (lower.includes("cable") || lower.includes("pulldown") || lower.includes("pushdown") || lower.includes("pec")) {
     return (
       <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2}>
@@ -432,6 +540,7 @@ function NavTabIcon({ id, color }: { id: TabId; color: string }) {
 }
 
 function MainScreen() {
+  const insets = useSafeAreaInsets();
   const systemScheme = useColorScheme();
   const [themeOverride, setThemeOverride] = useState<"light" | "dark" | null>(null);
   const isDark = (themeOverride ?? (systemScheme === "dark" ? "dark" : "light")) === "dark";
@@ -451,15 +560,14 @@ function MainScreen() {
             accent: "#2684FF",
             accentSoft: "rgba(38, 132, 255, 0.16)",
             accentText: "#84B9FF",
-            muscleHi: "#EF5344",
-            muscleBase: "#3A3E4A",
             ok: "#4ADE80",
             okBg: "rgba(22, 163, 74, 0.15)",
             okBorder: "rgba(74, 222, 128, 0.3)",
             warn: "#FBBF24",
             warnBg: "rgba(217, 119, 6, 0.15)",
             err: "#F87171",
-            errBg: "rgba(220, 38, 38, 0.16)"
+            errBg: "rgba(220, 38, 38, 0.16)",
+            errBorder: "rgba(248, 113, 113, 0.35)"
           }
         : {
             bg: "#F5F6F8",
@@ -473,15 +581,14 @@ function MainScreen() {
             accent: "#1D7AFC",
             accentSoft: "rgba(29, 122, 252, 0.1)",
             accentText: "#1558BC",
-            muscleHi: "#D93829",
-            muscleBase: "#D4D8E1",
             ok: "#15803D",
             okBg: "#EEFBF3",
             okBorder: "#BBF7D0",
             warn: "#B45309",
             warnBg: "#FFF9EB",
             err: "#B91C1C",
-            errBg: "#FEF2F2"
+            errBg: "#FEF2F2",
+            errBorder: "#FECACA"
           },
     [isDark]
   );
@@ -499,7 +606,7 @@ function MainScreen() {
   const [byokDraft, setByokDraft] = useState("");
   const [showSettingsModal, setShowSettingsModal] = useState(false);
 
-  // Gyms (Starts with 1 clean "My Gym" — zero fake preset spam)
+  // Gyms
   const [gyms, setGyms] = useState<GymProfile[]>([DEFAULT_MY_GYM]);
   const [activeGymId, setActiveGymId] = useState<string>(DEFAULT_MY_GYM.id);
   const activeGym = useMemo(
@@ -507,11 +614,11 @@ function MainScreen() {
     [gyms, activeGymId]
   );
   const missingCount = useMemo(
-    () => EQUIPMENT_ITEMS.filter((i) => !activeGym.specificHardware[i.key]).length,
+    () => EQUIPMENT_GRID_ITEMS.filter((i) => !isEquipmentItemEnabled(activeGym, i)).length,
     [activeGym]
   );
 
-  // Workout Inputs (Starts completely empty — zero fake sample workout!)
+  // Workout Inputs
   const [urlInput, setUrlInput] = useState("");
   const [selectedClip, setSelectedClip] = useState<SelectedClipAsset | null>(null);
   const [showTextBox, setShowTextBox] = useState(false);
@@ -523,11 +630,14 @@ function MainScreen() {
   const [extract, setExtract] = useState<VideoExtract | null>(null);
   const [plan, setPlan] = useState<CompiledPlan | null>(null);
   const [workoutTitle, setWorkoutTitle] = useState("");
+  const [titleTouched, setTitleTouched] = useState(false);
   const [slotOverrides, setSlotOverrides] = useState<Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">>({});
   const [customExTitles, setCustomExTitles] = useState<Record<number, string>>({});
   const [expandedSlotIdx, setExpandedSlotIdx] = useState<number | null>(null);
   const [editingSlotIdx, setEditingSlotIdx] = useState<number | null>(null);
   const [slotNameDraft, setSlotNameDraft] = useState("");
+  const [showAddMoveBar, setShowAddMoveBar] = useState(false);
+  const [addMoveInput, setAddMoveInput] = useState("");
 
   // Save Sheet
   const [showSaveModal, setShowSaveModal] = useState(false);
@@ -545,6 +655,11 @@ function MainScreen() {
   const [isRenamingGym, setIsRenamingGym] = useState(false);
   const [gymNameDraft, setGymNameDraft] = useState("");
 
+  // Scroll & Cancelable Network Refs
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const rackCardYRef = useRef<number>(280);
+  const activeAbortRef = useRef<AbortController | null>(null);
+
   // Toast
   const [busyText, setBusyText] = useState<string | null>(null);
   const [toast, setToast] = useState<{
@@ -553,6 +668,30 @@ function MainScreen() {
     undoSnapshot?: SnapshotItem;
     openHevy?: boolean;
   } | null>(null);
+
+  const requestWithTimeout = useCallback(
+    async (url: string, init?: RequestInit, timeoutMs = 18000): Promise<Response> => {
+      activeAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      activeAbortRef.current = ctrl;
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...init, signal: ctrl.signal });
+      } finally {
+        clearTimeout(timer);
+        if (activeAbortRef.current === ctrl) {
+          activeAbortRef.current = null;
+        }
+      }
+    },
+    []
+  );
+
+  const cancelBusyRequest = useCallback(() => {
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = null;
+    setBusyText(null);
+  }, []);
 
   const persistLocal = useCallback(async (patch: Partial<PersistedState>) => {
     try {
@@ -579,9 +718,13 @@ function MainScreen() {
   const refreshSession = useCallback(
     async (explicitVault?: string | null) => {
       try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 10000);
         const res = await fetch(`${API_BASE}/api/session`, {
-          headers: buildHeaders(false, explicitVault)
+          headers: buildHeaders(false, explicitVault),
+          signal: ctrl.signal
         });
+        clearTimeout(timer);
         if (!res.ok) return;
         const data = await res.json();
         setHevyConnected(Boolean(data.connected));
@@ -599,13 +742,117 @@ function MainScreen() {
     [buildHeaders]
   );
 
+  const applyWorkout = useCallback((nextExtract: VideoExtract, nextPlan: CompiledPlan) => {
+    setExtract(nextExtract);
+    setPlan(nextPlan);
+    setSlotOverrides({});
+    setCustomExTitles({});
+    setExpandedSlotIdx(null);
+    setEditingSlotIdx(null);
+    setTitleTouched(false);
+    setWorkoutTitle(cleanArrows(nextPlan.hevyPostRoutinePayload.routine.title));
+    setTimeout(() => {
+      scrollRef.current?.scrollTo({
+        y: Math.max(0, rackCardYRef.current - 12),
+        animated: true
+      });
+    }, 120);
+  }, []);
+
+  const runUrlImport = useCallback(
+    async (rawUrl: string, targetGym: GymProfile) => {
+      if (!isValidVideoUrl(rawUrl)) {
+        setToast({
+          kind: "err",
+          text: "Enter a YouTube, Shorts, Instagram Reel, or TikTok link."
+        });
+        return;
+      }
+      setToast(null);
+      setBusyText("Importing workout...");
+      try {
+        const res = await requestWithTimeout(`${API_BASE}/api/video/extract`, {
+          method: "POST",
+          headers: buildHeaders(true),
+          body: JSON.stringify({
+            url: rawUrl.trim(),
+            gymProfile: targetGym,
+            useShortNames: true
+          })
+        });
+        const data = await res.json();
+        if (data.status === "NEEDS_CLIP_UPLOAD") {
+          setShowTextBox(true);
+          if (typeof data.captionHint === "string" && data.captionHint.trim()) {
+            setTextInput(data.captionHint.trim());
+          }
+          setToast({
+            kind: "err",
+            text:
+              data.reason ??
+              "Social post requires login — paste the Reel caption below or pick the saved .mp4 file."
+          });
+          return;
+        }
+        if (!res.ok || !data.plan || !data.extract) {
+          setToast({ kind: "err", text: data.error ?? "Could not import link." });
+          return;
+        }
+        applyWorkout(data.extract, data.plan);
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setToast({ kind: "err", text: "Request timed out or offline." });
+      } finally {
+        setBusyText(null);
+      }
+    },
+    [applyWorkout, buildHeaders, requestWithTimeout]
+  );
+
+  const consumeIncomingUrl = useCallback(
+    async (incomingUrl: string | null) => {
+      if (!incomingUrl) return;
+      try {
+        const parsed = new URL(incomingUrl);
+        const status = parsed.searchParams.get("hevy");
+        const vault = parsed.searchParams.get("vault");
+        const username = parsed.searchParams.get("username");
+        const sharedUrl = parsed.searchParams.get("sharedUrl");
+        if (status === "connected" && vault) {
+          setVaultToken(vault);
+          await writeSecureItem(SECURE_VAULT_KEY, vault);
+          if (username) {
+            setHevyConnected(true);
+            setHevyUsername(username);
+          }
+          await refreshSession(vault);
+          setToast({ kind: "ok", text: `Connected${username ? ` as @${username}` : ""}` });
+          if (plan && extract) {
+            setSyncMode("create");
+            setShowSaveModal(true);
+          }
+        } else if (status && status !== "connected") {
+          setToast({ kind: "err", text: `Sign-in failed (${status})` });
+        }
+        if (sharedUrl && isValidVideoUrl(sharedUrl)) {
+          setUrlInput(sharedUrl);
+          await runUrlImport(sharedUrl, activeGym);
+        }
+      } catch {
+        // Ignore non-URL intents
+      }
+    },
+    [activeGym, extract, plan, refreshSession, runUrlImport]
+  );
+
   useEffect(() => {
     void (async () => {
       try {
-        const [savedRaw, savedVault, savedByok] = await Promise.all([
+        const [savedRaw, savedVault, savedByok, initialUrl] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEY),
           readSecureItem(SECURE_VAULT_KEY),
-          readSecureItem(SECURE_BYOK_KEY)
+          readSecureItem(SECURE_BYOK_KEY),
+          Linking.getInitialURL().catch(() => null)
         ]);
         if (savedRaw) {
           const parsed: PersistedState = JSON.parse(savedRaw);
@@ -623,45 +870,21 @@ function MainScreen() {
         }
         if (savedVault) setVaultToken(savedVault);
         await refreshSession(savedVault);
+        if (initialUrl) {
+          await consumeIncomingUrl(initialUrl);
+        }
       } catch {
         // Continue cleanly
       }
     })();
   }, []);
 
-  const consumeOAuthReturnUrl = useCallback(
-    async (incomingUrl: string | null) => {
-      if (!incomingUrl) return;
-      try {
-        const parsed = new URL(incomingUrl);
-        const status = parsed.searchParams.get("hevy");
-        const vault = parsed.searchParams.get("vault");
-        const username = parsed.searchParams.get("username");
-        if (status === "connected" && vault) {
-          setVaultToken(vault);
-          await writeSecureItem(SECURE_VAULT_KEY, vault);
-          if (username) {
-            setHevyConnected(true);
-            setHevyUsername(username);
-          }
-          await refreshSession(vault);
-          setToast({ kind: "ok", text: `Connected${username ? ` as @${username}` : ""}` });
-        } else if (status && status !== "connected") {
-          setToast({ kind: "err", text: `Sign-in failed (${status})` });
-        }
-      } catch {
-        // Ignore
-      }
-    },
-    [refreshSession]
-  );
-
   useEffect(() => {
     const sub = Linking.addEventListener("url", (ev) => {
-      void consumeOAuthReturnUrl(ev.url);
+      void consumeIncomingUrl(ev.url);
     });
     return () => sub.remove();
-  }, [consumeOAuthReturnUrl]);
+  }, [consumeIncomingUrl]);
 
   const handleConnectHevy = async () => {
     setToast(null);
@@ -670,7 +893,7 @@ function MainScreen() {
     try {
       const result = await WebBrowser.openAuthSessionAsync(startUrl, returnUrl);
       if (result.type === "success" && result.url) {
-        await consumeOAuthReturnUrl(result.url);
+        await consumeIncomingUrl(result.url);
       }
     } catch {
       await RNLinking.openURL(startUrl);
@@ -692,11 +915,13 @@ function MainScreen() {
       targetExtract: VideoExtract | null,
       targetGym: GymProfile,
       overrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">,
-      titles: Record<number, string>
+      titles: Record<number, string>,
+      keepEditedTitle = titleTouched,
+      currentTitle = workoutTitle
     ) => {
       if (!targetExtract) return;
       try {
-        const res = await fetch(`${API_BASE}/api/routines/compile`, {
+        const res = await requestWithTimeout(`${API_BASE}/api/routines/compile`, {
           method: "POST",
           headers: buildHeaders(true),
           body: JSON.stringify({
@@ -704,67 +929,120 @@ function MainScreen() {
             gymProfile: targetGym,
             slotResolutionOverrides: overrides,
             useShortNames: true,
+            customRoutineTitle: keepEditedTitle ? currentTitle : undefined,
             customExerciseTitles: titles
           })
         });
         const data = await res.json();
         if (res.ok && data.plan) {
+          setExtract(targetExtract);
           setPlan(data.plan);
-          setWorkoutTitle(cleanArrows(data.plan.hevyPostRoutinePayload.routine.title));
+          if (!keepEditedTitle) {
+            setWorkoutTitle(cleanArrows(data.plan.hevyPostRoutinePayload.routine.title));
+          }
         }
       } catch {
         // Keep current plan
       }
     },
-    [buildHeaders]
+    [buildHeaders, requestWithTimeout, titleTouched, workoutTitle]
   );
 
-  const applyWorkout = (nextExtract: VideoExtract, nextPlan: CompiledPlan) => {
-    setExtract(nextExtract);
-    setPlan(nextPlan);
-    setSlotOverrides({});
-    setCustomExTitles({});
-    setExpandedSlotIdx(null);
-    setEditingSlotIdx(null);
-    setWorkoutTitle(cleanArrows(nextPlan.hevyPostRoutinePayload.routine.title));
+  // Inline Rack Sheet Mutators (Sets, Reps/Duration, Weight, Remove, Add)
+  const handleMutateMovement = async (
+    slotIdx: number,
+    mutator: (m: ExtractedMovementItem) => ExtractedMovementItem
+  ) => {
+    if (!extract) return;
+    const nextMovements = extract.movements.map((m, idx) =>
+      idx === slotIdx ? mutator(m) : m
+    );
+    const nextExtract: VideoExtract = { ...extract, movements: nextMovements };
+    await recompileForGym(nextExtract, activeGym, slotOverrides, customExTitles);
   };
 
-  const handleImportUrl = async () => {
-    if (!isValidVideoUrl(urlInput)) {
-      setToast({ kind: "err", text: "Enter a YouTube, Shorts, Instagram Reel, or TikTok link." });
-      return;
+  const handleRemoveSlot = async (slotIdx: number) => {
+    if (!extract || extract.movements.length <= 1) return;
+    const nextMovements = extract.movements
+      .filter((_, idx) => idx !== slotIdx)
+      .map((m, idx) => ({ ...m, orderIndex: idx }));
+    const nextOverrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK"> = {};
+    const nextTitles: Record<number, string> = {};
+    for (const [kStr, val] of Object.entries(slotOverrides)) {
+      const k = Number(kStr);
+      if (k < slotIdx) nextOverrides[k] = val;
+      else if (k > slotIdx) nextOverrides[k - 1] = val;
     }
+    for (const [kStr, val] of Object.entries(customExTitles)) {
+      const k = Number(kStr);
+      if (k < slotIdx) nextTitles[k] = val;
+      else if (k > slotIdx) nextTitles[k - 1] = val;
+    }
+    setSlotOverrides(nextOverrides);
+    setCustomExTitles(nextTitles);
+    setExpandedSlotIdx(null);
+    setEditingSlotIdx(null);
+    const nextExtract: VideoExtract = { ...extract, movements: nextMovements };
+    await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles);
+  };
+
+  const handleAppendMovementLine = async () => {
+    if (!extract || !addMoveInput.trim()) return;
     setToast(null);
-    setBusyText("Importing workout...");
+    setBusyText("Adding movement...");
     try {
-      const res = await fetch(`${API_BASE}/api/video/extract`, {
+      const res = await requestWithTimeout(`${API_BASE}/api/video/extract`, {
         method: "POST",
         headers: buildHeaders(true),
         body: JSON.stringify({
-          url: urlInput.trim(),
+          textPrompt: addMoveInput.trim(),
           gymProfile: activeGym,
           useShortNames: true
         })
       });
       const data = await res.json();
-      if (data.status === "NEEDS_CLIP_UPLOAD") {
-        setShowTextBox(true);
-        setToast({
-          kind: "err",
-          text: data.reason ?? "Social post requires login — pick the saved .mp4 or paste text."
-        });
+      if (!res.ok || !data.extract?.movements?.length) {
+        setToast({ kind: "err", text: data.error ?? "Could not recognize exercise." });
         return;
       }
-      if (!res.ok || !data.plan || !data.extract) {
-        setToast({ kind: "err", text: data.error ?? "Could not import link." });
-        return;
-      }
-      applyWorkout(data.extract, data.plan);
-    } catch {
-      setToast({ kind: "err", text: "Network error." });
+      const combined = [...extract.movements, ...data.extract.movements]
+        .slice(0, 15)
+        .map((m: ExtractedMovementItem, idx: number) => ({ ...m, orderIndex: idx }));
+      const nextExtract: VideoExtract = { ...extract, movements: combined };
+      setAddMoveInput("");
+      setShowAddMoveBar(false);
+      await recompileForGym(nextExtract, activeGym, slotOverrides, customExTitles);
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      setToast({ kind: "err", text: "Request timed out or offline." });
     } finally {
       setBusyText(null);
     }
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const clip = await Clipboard.getStringAsync();
+      if (!clip.trim()) {
+        setToast({ kind: "err", text: "Clipboard is empty." });
+        return;
+      }
+      const trimmed = clip.trim();
+      const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
+      if (urlMatch?.[0] && isValidVideoUrl(urlMatch[0])) {
+        setUrlInput(urlMatch[0]);
+        await runUrlImport(urlMatch[0], activeGym);
+      } else {
+        setTextInput(trimmed);
+        setShowTextBox(true);
+      }
+    } catch {
+      setToast({ kind: "err", text: "Could not read clipboard." });
+    }
+  };
+
+  const handleImportUrl = async () => {
+    await runUrlImport(urlInput, activeGym);
   };
 
   const handlePickVideo = async () => {
@@ -796,11 +1074,15 @@ function MainScreen() {
       form.append("gymProfile", JSON.stringify(activeGym));
       if (textInput.trim()) form.append("captionHint", textInput.trim());
 
-      const res = await fetch(`${API_BASE}/api/video/extract`, {
-        method: "POST",
-        headers: buildHeaders(false),
-        body: form
-      });
+      const res = await requestWithTimeout(
+        `${API_BASE}/api/video/extract`,
+        {
+          method: "POST",
+          headers: buildHeaders(false),
+          body: form
+        },
+        35000
+      );
       const data = await res.json();
       if (!res.ok || !data.plan || !data.extract) {
         setToast({ kind: "err", text: data.error ?? "Could not analyze video." });
@@ -808,8 +1090,9 @@ function MainScreen() {
       }
       applyWorkout(data.extract, data.plan);
       setSelectedClip(null);
-    } catch {
-      setToast({ kind: "err", text: "Upload failed." });
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      setToast({ kind: "err", text: "Upload timed out or failed." });
     } finally {
       setBusyText(null);
     }
@@ -820,7 +1103,7 @@ function MainScreen() {
     setToast(null);
     setBusyText("Building workout...");
     try {
-      const res = await fetch(`${API_BASE}/api/video/extract`, {
+      const res = await requestWithTimeout(`${API_BASE}/api/video/extract`, {
         method: "POST",
         headers: buildHeaders(true),
         body: JSON.stringify({
@@ -836,8 +1119,9 @@ function MainScreen() {
       }
       applyWorkout(data.extract, data.plan);
       setShowTextBox(false);
-    } catch {
-      setToast({ kind: "err", text: "Network error." });
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      setToast({ kind: "err", text: "Request timed out or offline." });
     } finally {
       setBusyText(null);
     }
@@ -847,7 +1131,7 @@ function MainScreen() {
     setToast(null);
     setBusyText("Generating workout...");
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/api/routines/plan`, {
+      const res = await requestWithTimeout(`${API_BASE}/api/routines/plan`, {
         method: "POST",
         headers: buildHeaders(true),
         body: JSON.stringify({
@@ -863,8 +1147,9 @@ function MainScreen() {
         return;
       }
       applyWorkout(data.extract, data.plan);
-    } catch {
-      setToast({ kind: "err", text: "Network error." });
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      setToast({ kind: "err", text: "Request timed out or offline." });
     } finally {
       setBusyText(null);
     }
@@ -881,7 +1166,7 @@ function MainScreen() {
     setBusyText("Saving to Hevy...");
     try {
       const title = workoutTitle.trim() || plan.hevyPostRoutinePayload.routine.title;
-      const res = await fetch(`${API_BASE}/api/hevy/routines/sync`, {
+      const res = await requestWithTimeout(`${API_BASE}/api/hevy/routines/sync`, {
         method: "POST",
         headers: buildHeaders(true),
         body: JSON.stringify({
@@ -930,8 +1215,9 @@ function MainScreen() {
         undoSnapshot: data.backupSnapshot,
         openHevy: true
       });
-    } catch {
-      setToast({ kind: "err", text: "Network error." });
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      setToast({ kind: "err", text: "Request timed out or offline." });
     } finally {
       setBusyText(null);
     }
@@ -941,7 +1227,7 @@ function MainScreen() {
     setToast(null);
     setBusyText("Restoring previous routine...");
     try {
-      const res = await fetch(`${API_BASE}/api/hevy/routines/undo`, {
+      const res = await requestWithTimeout(`${API_BASE}/api/hevy/routines/undo`, {
         method: "POST",
         headers: buildHeaders(true),
         body: JSON.stringify({
@@ -961,8 +1247,9 @@ function MainScreen() {
       }
       await refreshSession();
       setToast({ kind: "ok", text: cleanArrows(data.summary ?? "Restored previous routine.") });
-    } catch {
-      setToast({ kind: "err", text: "Network error." });
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      setToast({ kind: "err", text: "Request timed out or offline." });
     } finally {
       setBusyText(null);
     }
@@ -975,7 +1262,7 @@ function MainScreen() {
     setToast(null);
     setBusyText("Renaming...");
     try {
-      const res = await fetch(`${API_BASE}/api/hevy/routines/rename`, {
+      const res = await requestWithTimeout(`${API_BASE}/api/hevy/routines/rename`, {
         method: "POST",
         headers: buildHeaders(true),
         body: JSON.stringify({ routineId, newTitle: clean })
@@ -991,8 +1278,9 @@ function MainScreen() {
         text: data.message ?? `Renamed to "${clean}"`,
         undoSnapshot: data.backupSnapshot
       });
-    } catch {
-      setToast({ kind: "err", text: "Network error." });
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      setToast({ kind: "err", text: "Request timed out or offline." });
     } finally {
       setBusyText(null);
     }
@@ -1027,13 +1315,16 @@ function MainScreen() {
       return;
     }
     const tpl = preset ? QUICK_GYM_TEMPLATES[preset] : {};
-    const created: GymProfile = {
-      ...DEFAULT_MY_GYM,
-      ...tpl,
-      id: `gym-${Date.now().toString(36)}`,
-      name: clean.slice(0, 48),
-      source: "custom"
-    };
+    const created: GymProfile = convertGymUnitSystem(
+      {
+        ...DEFAULT_MY_GYM,
+        ...tpl,
+        id: `gym-${Date.now().toString(36)}`,
+        name: clean.slice(0, 48),
+        source: "custom"
+      },
+      activeGym.unitSystem
+    );
     setShowAddGym(false);
     setNewGymName("");
     await saveGymUpdate(created);
@@ -1050,13 +1341,24 @@ function MainScreen() {
   };
 
   const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f.title])), [folders]);
+  const dbCapChoices = activeGym.unitSystem === "kg" ? DB_CAPS_KG : DB_CAPS_LB;
+  const cableStepChoices = activeGym.unitSystem === "kg" ? CABLE_STEPS_KG : CABLE_STEPS_LB;
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
+    <View style={[styles.safe, { backgroundColor: colors.bg }]}>
       <StatusBar style={isDark ? "light" : "dark"} />
 
-      {/* Minimal Top Bar */}
-      <View style={[styles.topBar, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
+      {/* Edge-to-Edge Top Bar (Seamless Status Bar / Dynamic Island Background) */}
+      <View
+        style={[
+          styles.topBar,
+          {
+            backgroundColor: colors.card,
+            borderBottomColor: colors.border,
+            paddingTop: Math.max(insets.top, 8) + 4
+          }
+        ]}
+      >
         <View style={styles.brandRow}>
           <View style={[styles.brandMark, { backgroundColor: colors.accent }]}>
             <Text style={styles.brandMarkText}>R2R</Text>
@@ -1092,11 +1394,14 @@ function MainScreen() {
         </View>
       </View>
 
-      {/* Single Minimal Toast */}
+      {/* Single Minimal Toast (with Cancel button when busy) */}
       {busyText ? (
         <View style={[styles.toastBar, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <ActivityIndicator size="small" color={colors.accent} />
           <Text style={[styles.toastText, { color: colors.ink }]}>{busyText}</Text>
+          <Pressable onPress={cancelBusyRequest} hitSlop={8}>
+            <Text style={{ fontSize: 18, color: colors.secondary, paddingHorizontal: 4 }}>×</Text>
+          </Pressable>
         </View>
       ) : toast ? (
         <View
@@ -1105,7 +1410,7 @@ function MainScreen() {
             styles.toastBar,
             {
               backgroundColor: toast.kind === "ok" ? colors.okBg : colors.errBg,
-              borderColor: toast.kind === "ok" ? colors.okBorder : colors.border
+              borderColor: toast.kind === "ok" ? colors.okBorder : colors.errBorder
             }
           ]}
         >
@@ -1140,7 +1445,11 @@ function MainScreen() {
         </View>
       ) : null}
 
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
         {/* =============================================================== */}
         {/* TAB 1: WORKOUT                                                  */}
         {/* =============================================================== */}
@@ -1217,12 +1526,14 @@ function MainScreen() {
                           color: colors.ink
                         }
                       ]}
-                      placeholder="YouTube or Instagram Reel link"
+                      placeholder="YouTube, Shorts, IG Reel, or TikTok link"
                       placeholderTextColor={colors.muted}
                       value={urlInput}
                       onChangeText={setUrlInput}
                       autoCapitalize="none"
                       autoCorrect={false}
+                      returnKeyType="go"
+                      onSubmitEditing={() => void handleImportUrl()}
                     />
                     <Pressable
                       testID="import-url-btn"
@@ -1234,6 +1545,18 @@ function MainScreen() {
                   </View>
 
                   <View style={styles.pillsRow}>
+                    <Pressable
+                      testID="paste-clip-btn"
+                      onPress={() => void handlePasteFromClipboard()}
+                      style={[styles.pillChip, { backgroundColor: colors.tile, borderColor: colors.border }]}
+                    >
+                      <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={2}>
+                        <Rect x={9} y={9} width={13} height={13} rx={2} />
+                        <Path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </Svg>
+                      <Text style={[styles.pillText, { color: colors.ink }]}>Paste</Text>
+                    </Pressable>
+
                     <Pressable
                       testID="pick-video-btn"
                       onPress={() => void handlePickVideo()}
@@ -1250,7 +1573,7 @@ function MainScreen() {
                         <Polygon points="10 9 15 12 10 15 10 9" />
                       </Svg>
                       <Text style={[styles.pillText, { color: colors.ink }]}>
-                        {selectedClip ? selectedClip.fileName.slice(0, 18) : "Video file"}
+                        {selectedClip ? selectedClip.fileName.slice(0, 16) : "Video file"}
                       </Text>
                     </Pressable>
 
@@ -1269,6 +1592,18 @@ function MainScreen() {
                         <Path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
                       </Svg>
                       <Text style={[styles.pillText, { color: colors.ink }]}>Paste text</Text>
+                    </Pressable>
+
+                    <Pressable
+                      testID="active-gym-chip"
+                      onPress={() => setActiveTab("gym")}
+                      style={[styles.pillChip, { backgroundColor: colors.tile, borderColor: colors.border }]}
+                    >
+                      <ExerciseGlyph name="barbell" color={colors.secondary} />
+                      <Text style={[styles.pillText, { color: colors.ink }]}>
+                        {activeGym.name}
+                        {missingCount > 0 ? ` · ${missingCount} off` : ""}
+                      </Text>
                     </Pressable>
 
                     {selectedClip && (
@@ -1303,7 +1638,7 @@ function MainScreen() {
                             color: colors.ink
                           }
                         ]}
-                        placeholder="e.g. Deadlift -> Hang Clean -> OHP 4x5, Incline DB Press 3x10"
+                        placeholder="e.g. Deadlift -> Hang Clean -> OHP 4x5, Incline DB Press 3x10, Plank 3x60s"
                         placeholderTextColor={colors.muted}
                         value={textInput}
                         onChangeText={setTextInput}
@@ -1320,7 +1655,6 @@ function MainScreen() {
                 </View>
               ) : (
                 <View style={styles.innerStack}>
-                  {/* Lyfta-Style Compact Filter Pills */}
                   <View style={styles.pillsRow}>
                     {([30, 45, 60] as const).map((mins) => {
                       const active = duration === mins;
@@ -1361,7 +1695,6 @@ function MainScreen() {
                     </Pressable>
                   </View>
 
-                  {/* 2-Column Original ReelToRack Split Cards */}
                   <View style={styles.splitGrid}>
                     {MUSCLE_TILES.map((m) => {
                       const selected = focus === m.id;
@@ -1416,10 +1749,13 @@ function MainScreen() {
               )}
             </View>
 
-            {/* Lyfta-Inspired Clean Exercise List (Only Rendered When Active) */}
-            {plan && (
+            {/* Compiled Numbered Rack Sheet */}
+            {plan && extract && (
               <View
                 testID="workout-result-card"
+                onLayout={(e) => {
+                  rackCardYRef.current = e.nativeEvent.layout.y;
+                }}
                 style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
               >
                 <View style={styles.titleRow}>
@@ -1427,7 +1763,10 @@ function MainScreen() {
                     testID="workout-title-input"
                     style={[styles.workoutTitleInput, { color: colors.ink }]}
                     value={workoutTitle}
-                    onChangeText={setWorkoutTitle}
+                    onChangeText={(txt) => {
+                      setTitleTouched(true);
+                      setWorkoutTitle(txt);
+                    }}
                   />
                   <Pressable
                     testID="clear-workout-btn"
@@ -1442,18 +1781,20 @@ function MainScreen() {
                 </View>
 
                 <Text style={[styles.countSubtitle, { color: colors.muted }]}>
-                  RACK SHEET · {plan.slots.length} MOVEMENTS
+                  RACK SHEET · {plan.slots.length}{" "}
+                  {plan.slots.length === 1 ? "MOVEMENT" : "MOVEMENTS"}
                 </Text>
 
                 {plan.slots.map((slot, idx) => {
                   const ex = plan.hevyPostRoutinePayload.routine.exercises[slot.slotIndex];
+                  const mov = extract.movements[slot.slotIndex];
                   const sets = ex?.sets.filter((s) => s.type !== "warmup") ?? [];
                   const first = sets[0];
-                  const reps = first?.rep_range
-                    ? `${first.rep_range.start ?? first.reps ?? 8}–${first.rep_range.end ?? 12}`
-                    : `${first?.reps ?? 10}`;
+                  const volLabel = formatSetVolumeLabel(sets.length, first);
                   const wt = formatWeight(first?.weight_kg, activeGym.unitSystem);
                   const expanded = expandedSlotIdx === slot.slotIndex;
+                  const stepUnit =
+                    slot.hardwareStepInGymUnit || (activeGym.unitSystem === "kg" ? 2.5 : 5);
 
                   return (
                     <View
@@ -1484,7 +1825,7 @@ function MainScreen() {
                           </Text>
                           <View style={styles.exMetaRow}>
                             <Text style={[styles.exMetaText, { color: colors.secondary }]}>
-                              {sets.length} × {reps}
+                              {volLabel}
                               {wt ? ` · ${wt}` : ""}
                             </Text>
                             {slot.gymSwapApplied && (
@@ -1509,7 +1850,7 @@ function MainScreen() {
                         </Svg>
                       </Pressable>
 
-                      {expanded && (
+                      {expanded && mov && (
                         <View style={[styles.exDrawer, { backgroundColor: colors.tile }]}>
                           {slot.gymSwapApplied && (
                             <Text style={{ color: colors.warn, fontSize: 12.5, fontWeight: "600" }}>
@@ -1521,6 +1862,170 @@ function MainScreen() {
                               {cleanArrows(slot.pinnedExerciseNotes)}
                             </Text>
                           ) : null}
+
+                          {/* Compact Inline Set / Rep / Load Steppers */}
+                          <View style={styles.pillsRow}>
+                            <View
+                              style={[
+                                styles.stepperGroup,
+                                { backgroundColor: colors.card, borderColor: colors.border }
+                              ]}
+                            >
+                              <Pressable
+                                onPress={() =>
+                                  void handleMutateMovement(slot.slotIndex, (m) => ({
+                                    ...m,
+                                    workingSets: Math.max(1, m.workingSets - 1)
+                                  }))
+                                }
+                                style={styles.stepperBtn}
+                              >
+                                <Text style={[styles.stepperSym, { color: colors.secondary }]}>−</Text>
+                              </Pressable>
+                              <Text style={[styles.stepperVal, { color: colors.ink }]}>
+                                {mov.workingSets} sets
+                              </Text>
+                              <Pressable
+                                onPress={() =>
+                                  void handleMutateMovement(slot.slotIndex, (m) => ({
+                                    ...m,
+                                    workingSets: Math.min(8, m.workingSets + 1)
+                                  }))
+                                }
+                                style={styles.stepperBtn}
+                              >
+                                <Text style={[styles.stepperSym, { color: colors.secondary }]}>+</Text>
+                              </Pressable>
+                            </View>
+
+                            {mov.durationSeconds ? (
+                              <View
+                                style={[
+                                  styles.stepperGroup,
+                                  { backgroundColor: colors.card, borderColor: colors.border }
+                                ]}
+                              >
+                                <Pressable
+                                  onPress={() =>
+                                    void handleMutateMovement(slot.slotIndex, (m) => ({
+                                      ...m,
+                                      durationSeconds: Math.max(15, (m.durationSeconds ?? 60) - 15)
+                                    }))
+                                  }
+                                  style={styles.stepperBtn}
+                                >
+                                  <Text style={[styles.stepperSym, { color: colors.secondary }]}>−</Text>
+                                </Pressable>
+                                <Text style={[styles.stepperVal, { color: colors.ink }]}>
+                                  {mov.durationSeconds}s
+                                </Text>
+                                <Pressable
+                                  onPress={() =>
+                                    void handleMutateMovement(slot.slotIndex, (m) => ({
+                                      ...m,
+                                      durationSeconds: Math.min(300, (m.durationSeconds ?? 60) + 15)
+                                    }))
+                                  }
+                                  style={styles.stepperBtn}
+                                >
+                                  <Text style={[styles.stepperSym, { color: colors.secondary }]}>+</Text>
+                                </Pressable>
+                              </View>
+                            ) : (
+                              <View
+                                style={[
+                                  styles.stepperGroup,
+                                  { backgroundColor: colors.card, borderColor: colors.border }
+                                ]}
+                              >
+                                <Pressable
+                                  onPress={() =>
+                                    void handleMutateMovement(slot.slotIndex, (m) => {
+                                      const s = Math.max(1, (m.repRange?.start ?? 8) - 1);
+                                      const e = Math.max(s, (m.repRange?.end ?? s) - 1);
+                                      return { ...m, repRange: { start: s, end: e } };
+                                    })
+                                  }
+                                  style={styles.stepperBtn}
+                                >
+                                  <Text style={[styles.stepperSym, { color: colors.secondary }]}>−</Text>
+                                </Pressable>
+                                <Text style={[styles.stepperVal, { color: colors.ink }]}>
+                                  {mov.repRange?.start === mov.repRange?.end
+                                    ? `${mov.repRange?.start ?? 10} reps`
+                                    : `${mov.repRange?.start ?? 8}–${mov.repRange?.end ?? 12} reps`}
+                                </Text>
+                                <Pressable
+                                  onPress={() =>
+                                    void handleMutateMovement(slot.slotIndex, (m) => {
+                                      const s = Math.min(50, (m.repRange?.start ?? 8) + 1);
+                                      const e = Math.min(50, Math.max(s, (m.repRange?.end ?? 12) + 1));
+                                      return { ...m, repRange: { start: s, end: e } };
+                                    })
+                                  }
+                                  style={styles.stepperBtn}
+                                >
+                                  <Text style={[styles.stepperSym, { color: colors.secondary }]}>+</Text>
+                                </Pressable>
+                              </View>
+                            )}
+
+                            {mov.exerciseType !== "duration" && (
+                              <View
+                                style={[
+                                  styles.stepperGroup,
+                                  { backgroundColor: colors.card, borderColor: colors.border }
+                                ]}
+                              >
+                                <Pressable
+                                  onPress={() =>
+                                    void handleMutateMovement(slot.slotIndex, (m) => {
+                                      const cur =
+                                        slot.quantizedDisplayLoad?.value ??
+                                        m.prescribedLoad?.value ??
+                                        0;
+                                      const nextVal = Math.max(0, cur - stepUnit);
+                                      return {
+                                        ...m,
+                                        prescribedLoad:
+                                          nextVal <= 0
+                                            ? null
+                                            : { value: nextVal, unit: activeGym.unitSystem }
+                                      };
+                                    })
+                                  }
+                                  style={styles.stepperBtn}
+                                >
+                                  <Text style={[styles.stepperSym, { color: colors.secondary }]}>−</Text>
+                                </Pressable>
+                                <Text style={[styles.stepperVal, { color: colors.ink }]}>
+                                  {wt ?? "BW"}
+                                </Text>
+                                <Pressable
+                                  onPress={() =>
+                                    void handleMutateMovement(slot.slotIndex, (m) => {
+                                      const cur =
+                                        slot.quantizedDisplayLoad?.value ??
+                                        m.prescribedLoad?.value ??
+                                        0;
+                                      const nextVal = cur + stepUnit;
+                                      return {
+                                        ...m,
+                                        exerciseType: "weight_reps",
+                                        prescribedLoad: {
+                                          value: nextVal,
+                                          unit: activeGym.unitSystem
+                                        }
+                                      };
+                                    })
+                                  }
+                                  style={styles.stepperBtn}
+                                >
+                                  <Text style={[styles.stepperSym, { color: colors.secondary }]}>+</Text>
+                                </Pressable>
+                              </View>
+                            )}
+                          </View>
 
                           {editingSlotIdx === slot.slotIndex ? (
                             <View style={styles.linkRow}>
@@ -1540,9 +2045,24 @@ function MainScreen() {
                               />
                               <Pressable
                                 onPress={() => {
+                                  const trimmed = slotNameDraft.trim();
+                                  if (!trimmed) return;
+                                  const dup = plan.slots.some(
+                                    (s) =>
+                                      s.slotIndex !== slot.slotIndex &&
+                                      cleanArrows(s.finalDisplayName).toLowerCase() ===
+                                        trimmed.toLowerCase()
+                                  );
+                                  if (dup) {
+                                    setToast({
+                                      kind: "err",
+                                      text: "An exercise with that name is already in this routine."
+                                    });
+                                    return;
+                                  }
                                   const next = {
                                     ...customExTitles,
-                                    [slot.slotIndex]: slotNameDraft.trim()
+                                    [slot.slotIndex]: trimmed
                                   };
                                   setCustomExTitles(next);
                                   setEditingSlotIdx(null);
@@ -1551,6 +2071,12 @@ function MainScreen() {
                                 style={[styles.pillChip, { backgroundColor: colors.accent, borderColor: colors.accent }]}
                               >
                                 <Text style={styles.primaryChipText}>Save</Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={() => setEditingSlotIdx(null)}
+                                style={[styles.circleBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                              >
+                                <Text style={{ color: colors.secondary, fontSize: 16 }}>×</Text>
                               </Pressable>
                             </View>
                           ) : (
@@ -1600,6 +2126,17 @@ function MainScreen() {
                                   </Text>
                                 </Pressable>
                               )}
+                              {plan.slots.length > 1 && (
+                                <Pressable
+                                  onPress={() => void handleRemoveSlot(slot.slotIndex)}
+                                  style={[
+                                    styles.pillChip,
+                                    { backgroundColor: colors.card, borderColor: colors.errBorder }
+                                  ]}
+                                >
+                                  <Text style={[styles.pillText, { color: colors.err }]}>Remove</Text>
+                                </Pressable>
+                              )}
                             </View>
                           )}
                         </View>
@@ -1607,6 +2144,64 @@ function MainScreen() {
                     </View>
                   );
                 })}
+
+                {/* Quiet + Add Exercise Bar */}
+                <View style={{ marginTop: 6 }}>
+                  {showAddMoveBar ? (
+                    <View style={styles.linkRow}>
+                      <TextInput
+                        style={[
+                          styles.inputBox,
+                          {
+                            flex: 1,
+                            height: 38,
+                            backgroundColor: colors.bg,
+                            borderColor: colors.borderStrong,
+                            color: colors.ink
+                          }
+                        ]}
+                        placeholder="e.g. Plank 3x60s or Face Pull 3x15"
+                        placeholderTextColor={colors.muted}
+                        value={addMoveInput}
+                        onChangeText={setAddMoveInput}
+                        returnKeyType="done"
+                        onSubmitEditing={() => void handleAppendMovementLine()}
+                      />
+                      <Pressable
+                        onPress={() => void handleAppendMovementLine()}
+                        style={[
+                          styles.pillChip,
+                          { height: 38, backgroundColor: colors.accent, borderColor: colors.accent }
+                        ]}
+                      >
+                        <Text style={styles.primaryChipText}>Add</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          setShowAddMoveBar(false);
+                          setAddMoveInput("");
+                        }}
+                        style={[
+                          styles.circleBtn,
+                          { height: 38, width: 38, backgroundColor: colors.tile, borderColor: colors.border }
+                        ]}
+                      >
+                        <Text style={{ color: colors.secondary, fontSize: 16 }}>×</Text>
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <Pressable
+                      testID="open-add-exercise-btn"
+                      onPress={() => setShowAddMoveBar(true)}
+                      style={[
+                        styles.pillChip,
+                        { alignSelf: "flex-start", backgroundColor: colors.tile, borderColor: colors.border }
+                      ]}
+                    >
+                      <Text style={[styles.pillText, { color: colors.ink }]}>+ Add exercise</Text>
+                    </Pressable>
+                  )}
+                </View>
 
                 <Pressable
                   testID="save-to-hevy-btn"
@@ -1619,7 +2214,7 @@ function MainScreen() {
                       void handleConnectHevy();
                     }
                   }}
-                  style={[styles.primaryPillBtn, { backgroundColor: colors.accent, marginTop: 14 }]}
+                  style={[styles.primaryPillBtn, { backgroundColor: colors.accent, marginTop: 10 }]}
                 >
                   <Text style={styles.primaryPillText}>
                     {hevyConnected ? "Save to Hevy" : "Connect Hevy to Save"}
@@ -1638,15 +2233,26 @@ function MainScreen() {
             <View style={styles.titleRow}>
               <Text style={[styles.pageHeading, { color: colors.ink }]}>Routines</Text>
               {hevyConnected && (
-                <Pressable
-                  testID="refresh-routines-btn"
-                  onPress={() => void refreshSession()}
-                  style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
-                >
-                  <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={2}>
-                    <Path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
-                  </Svg>
-                </Pressable>
+                <View style={styles.authRow}>
+                  <Pressable
+                    onPress={async () => {
+                      const can = await RNLinking.canOpenURL("hevy://");
+                      await RNLinking.openURL(can ? "hevy://" : "https://hevy.com");
+                    }}
+                    style={[styles.pillChip, { backgroundColor: colors.tile, borderColor: colors.border }]}
+                  >
+                    <Text style={[styles.pillText, { color: colors.ink }]}>Open Hevy</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="refresh-routines-btn"
+                    onPress={() => void refreshSession()}
+                    style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
+                  >
+                    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={2}>
+                      <Path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
+                    </Svg>
+                  </Pressable>
+                </View>
               )}
             </View>
 
@@ -1709,11 +2315,11 @@ function MainScreen() {
                       <View style={styles.exMain}>
                         <View
                           style={[
-                            styles.exIconTile,
+                            styles.rackNumBox,
                             { backgroundColor: colors.tile, borderColor: colors.border }
                           ]}
                         >
-                          <NavTabIcon id="routines" color={colors.ink} />
+                          <NavTabIcon id="routines" color={colors.secondary} />
                         </View>
                         <View style={styles.exBody}>
                           <Text style={[styles.exName, { color: colors.ink }]} numberOfLines={1}>
@@ -1778,7 +2384,7 @@ function MainScreen() {
         )}
 
         {/* =============================================================== */}
-        {/* TAB 3: GYM (Visual Equipment Grid — Zero Duplicate Spam)        */}
+        {/* TAB 3: GYM (16-Tile Equipment Grid + Unit-Aware DB & Stack)     */}
         {/* =============================================================== */}
         {activeTab === "gym" && (
           <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -1804,8 +2410,18 @@ function MainScreen() {
                     testID="save-gym-name-btn"
                     onPress={() => {
                       const clean = gymNameDraft.trim();
+                      if (!clean) return;
+                      const dup = gyms.some(
+                        (g) =>
+                          g.id !== activeGym.id &&
+                          g.name.trim().toLowerCase() === clean.toLowerCase()
+                      );
+                      if (dup) {
+                        setToast({ kind: "err", text: "A gym with that name already exists." });
+                        return;
+                      }
                       setIsRenamingGym(false);
-                      if (clean) void saveGymUpdate({ ...activeGym, name: clean.slice(0, 48) });
+                      void saveGymUpdate({ ...activeGym, name: clean.slice(0, 48) });
                     }}
                     style={[styles.pillChip, { backgroundColor: colors.accent, borderColor: colors.accent }]}
                   >
@@ -1850,7 +2466,6 @@ function MainScreen() {
               )}
             </View>
 
-            {/* Gym Switcher Pills */}
             <View style={styles.pillsRow}>
               {gyms.map((g) => {
                 const active = g.id === activeGym.id;
@@ -1938,17 +2553,22 @@ function MainScreen() {
               </View>
             )}
 
-            {/* Max DB & Stack Step Pills */}
+            {/* Unit-Aware Max DB & Cable Stack Step Pills */}
             <View style={[styles.pillsRow, { marginTop: 6 }]}>
               <Text style={[styles.microLabel, { color: colors.muted }]}>MAX DB</Text>
-              {[50, 60, 75, 80, 100, 120].map((cap) => {
-                const active = activeGym.increments.dumbbellMax === cap;
+              {dbCapChoices.map((cap) => {
+                const active =
+                  activeGym.availableCategories.includes("dumbbell") &&
+                  activeGym.increments.dumbbellMax === cap;
                 return (
                   <Pressable
                     key={cap}
                     onPress={() =>
                       void saveGymUpdate({
                         ...activeGym,
+                        availableCategories: Array.from(
+                          new Set([...activeGym.availableCategories, "dumbbell"])
+                        ),
                         increments: { ...activeGym.increments, dumbbellMax: cap }
                       })
                     }
@@ -1963,7 +2583,7 @@ function MainScreen() {
                     ]}
                   >
                     <Text style={[styles.pillText, { color: active ? colors.accentText : colors.ink }]}>
-                      {cap}
+                      {cap} {activeGym.unitSystem}
                     </Text>
                   </Pressable>
                 );
@@ -1972,7 +2592,7 @@ function MainScreen() {
 
             <View style={styles.pillsRow}>
               <Text style={[styles.microLabel, { color: colors.muted }]}>CABLE STEP</Text>
-              {[5, 10, 15].map((step) => {
+              {cableStepChoices.map((step) => {
                 const active = activeGym.increments.cableStackStep === step;
                 return (
                   <Pressable
@@ -2001,24 +2621,16 @@ function MainScreen() {
               })}
             </View>
 
-            {/* Visual 2-Column Equipment Tiles Grid */}
+            {/* 16-Tile 2-Column Equipment Grid */}
             <Text style={[styles.microLabel, { color: colors.muted, marginTop: 4 }]}>EQUIPMENT</Text>
             <View style={styles.equipGrid}>
-              {EQUIPMENT_ITEMS.map((item) => {
-                const on = activeGym.specificHardware[item.key];
+              {EQUIPMENT_GRID_ITEMS.map((item) => {
+                const on = isEquipmentItemEnabled(activeGym, item);
                 return (
                   <Pressable
-                    key={item.key}
-                    testID={`equip-${item.key}`}
-                    onPress={() =>
-                      void saveGymUpdate({
-                        ...activeGym,
-                        specificHardware: {
-                          ...activeGym.specificHardware,
-                          [item.key]: !on
-                        }
-                      })
-                    }
+                    key={item.id}
+                    testID={`equip-${item.id}`}
+                    onPress={() => void saveGymUpdate(toggleEquipmentItem(activeGym, item))}
                     style={[
                       styles.equipTile,
                       {
@@ -2056,8 +2668,17 @@ function MainScreen() {
         )}
       </ScrollView>
 
-      {/* Fixed Minimal 3-Tab Bottom Navigation Bar */}
-      <View style={[styles.bottomBar, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
+      {/* Edge-to-Edge Fixed 3-Tab Bottom Navigation Bar */}
+      <View
+        style={[
+          styles.bottomBar,
+          {
+            backgroundColor: colors.card,
+            borderTopColor: colors.border,
+            paddingBottom: Math.max(insets.bottom, 6)
+          }
+        ]}
+      >
         {(
           [
             ["workout", "Workout"],
@@ -2081,15 +2702,27 @@ function MainScreen() {
         })}
       </View>
 
-      {/* Minimal Save to Hevy Sheet */}
+      {/* Minimal Save to Hevy Sheet (Keyboard-Safe & Inset-Safe on iOS) */}
       <Modal
         visible={showSaveModal}
         transparent
         animationType="slide"
         onRequestClose={() => setShowSaveModal(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalSheet, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={styles.modalBackdrop}
+        >
+          <View
+            style={[
+              styles.modalSheet,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                paddingBottom: Math.max(insets.bottom + 10, 22)
+              }
+            ]}
+          >
             <View style={styles.titleRow}>
               <Text style={[styles.pageHeading, { color: colors.ink, fontSize: 18 }]}>
                 Save to Hevy
@@ -2237,18 +2870,30 @@ function MainScreen() {
               <Text style={styles.primaryPillText}>Confirm &amp; Save</Text>
             </Pressable>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* Consolidated Settings & Onboarding Sheet */}
+      {/* Consolidated Settings & Onboarding Sheet (Keyboard-Safe & Inset-Safe on iOS) */}
       <Modal
         visible={showSettingsModal}
         transparent
         animationType="slide"
         onRequestClose={() => setShowSettingsModal(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalSheet, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={styles.modalBackdrop}
+        >
+          <View
+            style={[
+              styles.modalSheet,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                paddingBottom: Math.max(insets.bottom + 10, 22)
+              }
+            ]}
+          >
             <View style={styles.titleRow}>
               <Text style={[styles.pageHeading, { color: colors.ink, fontSize: 18 }]}>
                 Settings
@@ -2326,7 +2971,7 @@ function MainScreen() {
               </View>
             </View>
 
-            {/* Weight Units */}
+            {/* Weight Units (Converts MAX DB & CABLE STEP cleanly!) */}
             <View style={[styles.settingsRow, { borderTopColor: colors.border }]}>
               <Text style={[styles.settingsLabel, { color: colors.ink }]}>Units</Text>
               <View style={styles.authRow}>
@@ -2336,7 +2981,7 @@ function MainScreen() {
                     <Pressable
                       key={u}
                       testID={`unit-${u}`}
-                      onPress={() => void saveGymUpdate({ ...activeGym, unitSystem: u })}
+                      onPress={() => void saveGymUpdate(convertGymUnitSystem(activeGym, u))}
                       style={[
                         styles.pillChip,
                         {
@@ -2379,6 +3024,23 @@ function MainScreen() {
                   autoCorrect={false}
                   secureTextEntry
                 />
+                {Boolean(byokDraft.trim() || byokKey.trim()) && (
+                  <Pressable
+                    testID="clear-byok-btn"
+                    onPress={async () => {
+                      setByokDraft("");
+                      setByokKey("");
+                      await writeSecureItem(SECURE_BYOK_KEY, null);
+                      setToast({ kind: "ok", text: "Cleared Gemini API key" });
+                    }}
+                    style={[
+                      styles.pillChip,
+                      { height: 40, backgroundColor: colors.tile, borderColor: colors.border }
+                    ]}
+                  >
+                    <Text style={[styles.pillText, { color: colors.ink }]}>Clear</Text>
+                  </Pressable>
+                )}
                 <Pressable
                   testID="save-byok-btn"
                   onPress={async () => {
@@ -2386,6 +3048,7 @@ function MainScreen() {
                     setByokKey(clean);
                     await writeSecureItem(SECURE_BYOK_KEY, clean || null);
                     setShowSettingsModal(false);
+                    if (clean) setToast({ kind: "ok", text: "Saved Gemini API key" });
                   }}
                   style={[
                     styles.pillChip,
@@ -2410,9 +3073,9 @@ function MainScreen() {
               </Pressable>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -2431,7 +3094,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingBottom: 10,
     borderBottomWidth: 1,
     gap: 8
   },
@@ -2486,18 +3149,6 @@ const styles = StyleSheet.create({
   pillText: { fontSize: 12.5, fontWeight: "600" },
   primaryChipText: { color: "#FFF", fontSize: 12.5, fontWeight: "700" },
   authRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  authBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    height: 34,
-    paddingHorizontal: 10,
-    borderRadius: 999,
-    borderWidth: 1,
-    maxWidth: 112
-  },
-  liveDot: { width: 6, height: 6, borderRadius: 3 },
-  authText: { fontSize: 12, fontWeight: "700" },
   toastBar: {
     flexDirection: "row",
     alignItems: "center",
@@ -2620,19 +3271,11 @@ const styles = StyleSheet.create({
     justifyContent: "center"
   },
   rackNumText: { fontSize: 11.5, fontWeight: "700" },
-  exIconTile: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center"
-  },
   exBody: { flex: 1, gap: 2 },
   exName: { fontSize: 15, fontWeight: "600" },
   exMetaRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
   exMetaText: { fontSize: 13 },
-  miniBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 },
+  miniBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 },
   miniBadgeText: { fontSize: 11, fontWeight: "600" },
   exDrawer: {
     marginLeft: 41,
@@ -2640,6 +3283,22 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     gap: 8
   },
+  stepperGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    height: 30,
+    borderRadius: 8,
+    borderWidth: 1,
+    overflow: "hidden"
+  },
+  stepperBtn: {
+    width: 28,
+    height: "100%",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  stepperSym: { fontSize: 15, fontWeight: "700" },
+  stepperVal: { paddingHorizontal: 7, fontSize: 12, fontWeight: "600" },
   emptyWrap: { alignItems: "center", justifyContent: "center", paddingVertical: 24 },
   microLabel: { fontSize: 11.5, fontWeight: "700", letterSpacing: 0.4 },
   equipGrid: {
@@ -2669,8 +3328,7 @@ const styles = StyleSheet.create({
   bottomBar: {
     flexDirection: "row",
     borderTopWidth: 1,
-    paddingTop: 5,
-    paddingBottom: 6
+    paddingTop: 5
   },
   bottomTab: {
     flex: 1,

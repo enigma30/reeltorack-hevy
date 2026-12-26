@@ -12,6 +12,71 @@ import {
   WORKOUT_EXTRACT_JSON_SCHEMA
 } from "./workout-extractor.js";
 
+export class NoWorkoutDetectedError extends Error {
+  constructor(
+    message = "No workout exercises detected — paste the movement list or try a workout video link."
+  ) {
+    super(message);
+    this.name = "NoWorkoutDetectedError";
+  }
+}
+
+export type SplitPlanIntentFocus =
+  | "push"
+  | "pull"
+  | "lower"
+  | "upper"
+  | "full_body"
+  | "conditioning";
+
+export interface SplitPlanIntent {
+  focus: SplitPlanIntentFocus;
+  durationMinutes: 30 | 45 | 60;
+}
+
+/**
+ * Detects pure training-split requests like "chest workout", "45m pull day", "leg day",
+ * or "core workout" when the user has not listed specific exercise lines.
+ */
+export function detectSplitPlanIntent(rawText: string): SplitPlanIntent | null {
+  const trimmed = rawText.trim();
+  if (!trimmed || trimmed.includes("\n") || trimmed.length > 52) return null;
+  const lower = trimmed.toLowerCase();
+
+  // Do not hijack explicit exercise names or set/rep schemes
+  if (
+    /\d\s*[x×]\s*\d|->|→|\b(bench|incline|squat|deadlift|rdl|clean|ohp|curl|extension|pushdown|pulldown|row|raise|plank|lunge|press|around the world|katana|bayesian|skullcrusher)\b/i.test(
+      lower
+    )
+  ) {
+    return null;
+  }
+
+  let durationMinutes: 30 | 45 | 60 = 45;
+  if (/\b(20|25|30)\s*(?:m|min|mins|minute|minutes)?\b/.test(lower)) durationMinutes = 30;
+  else if (/\b(60|1\s*h|1\s*hr|hour)\b/.test(lower)) durationMinutes = 60;
+
+  if (/\b(chest|pec|pecs|push|shoulder|shoulders|tricep|triceps)\b/.test(lower)) {
+    return { focus: "push", durationMinutes };
+  }
+  if (/\b(back|lat|lats|pull|bicep|biceps)\b/.test(lower)) {
+    return { focus: "pull", durationMinutes };
+  }
+  if (/\b(leg|legs|lower|quad|quads|glute|glutes|hamstring|hamstrings|calf|calves)\b/.test(lower)) {
+    return { focus: "lower", durationMinutes };
+  }
+  if (/\b(upper|arms)\b/.test(lower)) {
+    return { focus: "upper", durationMinutes };
+  }
+  if (/\b(core|ab|abs|conditioning|cardio|hiit|flow)\b/.test(lower)) {
+    return { focus: "conditioning", durationMinutes };
+  }
+  if (/\b(full[-\s]?body|total[-\s]?body)\b/.test(lower)) {
+    return { focus: "full_body", durationMinutes };
+  }
+  return null;
+}
+
 export interface YoutubePublicMetadata {
   title: string;
   authorName: string | null;
@@ -56,36 +121,66 @@ export async function fetchYoutubePublicMetadata(
   };
 }
 
-function detectEquipment(textLower: string): {
+interface DetectedEquipment {
   category: HevyEquipmentCategory;
   tag: ExtractedMovement["specificHardwareTag"];
   shortTag: string;
-} {
+  explicit: boolean;
+}
+
+function detectEquipment(textLower: string): DetectedEquipment {
+  if (/\b(ez[-\s]?bar|ez[-\s]?curl)\b/.test(textLower)) {
+    return { category: "barbell", tag: "ez_curl_bar", shortTag: "EZ-Bar", explicit: true };
+  }
+  if (/\b(trap[-\s]?bar|hex[-\s]?bar)\b/.test(textLower)) {
+    return { category: "barbell", tag: "trap_bar", shortTag: "Trap Bar", explicit: true };
+  }
   if (/\b(kettlebell|kb)\b/.test(textLower)) {
-    return { category: "kettlebell", tag: "kettlebell", shortTag: "KB" };
+    return { category: "kettlebell", tag: "kettlebell", shortTag: "KB", explicit: true };
   }
   if (/\b(plate|bumper)\b/.test(textLower)) {
-    return { category: "plate", tag: "plate", shortTag: "Plate" };
+    return { category: "plate", tag: "plate", shortTag: "Plate", explicit: true };
   }
-  if (/\b(dumbbell|db)\b/.test(textLower)) {
-    return { category: "dumbbell", tag: "dumbbell", shortTag: "DB" };
-  }
-  if (/\b(cable|pulley|rope)\b/.test(textLower)) {
-    return { category: "machine", tag: "dual_adjustable_cable", shortTag: "Cable" };
-  }
-  if (/\b(ez[-\s]?bar)\b/.test(textLower)) {
-    return { category: "barbell", tag: "ez_curl_bar", shortTag: "EZ-Bar" };
+  if (/\b(dumbbell|dumbbells|db|dbs)\b/.test(textLower)) {
+    return { category: "dumbbell", tag: "dumbbell", shortTag: "DB", explicit: true };
   }
   if (/\b(smith)\b/.test(textLower)) {
-    return { category: "machine", tag: "smith_machine", shortTag: "Smith" };
+    return { category: "machine", tag: "smith_machine", shortTag: "Smith", explicit: true };
   }
-  if (/\b(band)\b/.test(textLower)) {
-    return { category: "resistance_band", tag: "resistance_band", shortTag: "Band" };
+  if (/\b(pec[-\s]?deck|butterfly)\b/.test(textLower)) {
+    return { category: "machine", tag: "pec_deck_fly", shortTag: "Machine", explicit: true };
   }
-  if (/\b(barbell|bb|olympic|power clean|hang clean|deadlift|thruster|jerk)\b/.test(textLower)) {
-    return { category: "barbell", tag: "barbell_olympic", shortTag: "BB" };
+  if (/\b(hack[-\s]?squat|pendulum)\b/.test(textLower)) {
+    return { category: "machine", tag: "hack_or_pendulum_squat", shortTag: "Machine", explicit: true };
   }
-  return { category: "dumbbell", tag: "dumbbell", shortTag: "DB" };
+  if (/\b(leg[-\s]?press)\b/.test(textLower)) {
+    return { category: "machine", tag: "leg_press", shortTag: "Machine", explicit: true };
+  }
+  if (/\b(leg[-\s]?extension|leg[-\s]?curl|hamstring[-\s]?curl)\b/.test(textLower)) {
+    return { category: "machine", tag: "leg_extension_curl", shortTag: "Machine", explicit: true };
+  }
+  if (/\b(lat[-\s]?pulldown)\b/.test(textLower)) {
+    return { category: "machine", tag: "lat_pulldown_station", shortTag: "Cable", explicit: true };
+  }
+  if (/\b(seated[-\s]?(?:cable[-\s]?)?row|cable[-\s]?row)\b/.test(textLower)) {
+    return { category: "machine", tag: "seated_row_cable", shortTag: "Cable", explicit: true };
+  }
+  if (/\b(cable|pulley|rope|pushdown|katana|bayesian|face[-\s]?pull)\b/.test(textLower)) {
+    return { category: "machine", tag: "dual_adjustable_cable", shortTag: "Cable", explicit: true };
+  }
+  if (/\b(machine)\b/.test(textLower)) {
+    return { category: "machine", tag: "leg_press", shortTag: "Machine", explicit: true };
+  }
+  if (/\b(band|banded)\b/.test(textLower)) {
+    return { category: "resistance_band", tag: "resistance_band", shortTag: "Band", explicit: true };
+  }
+  if (/\b(barbell|bb|olympic|power clean|hang clean|deadlift|thruster|jerk|pendlay)\b/.test(textLower)) {
+    return { category: "barbell", tag: "barbell_olympic", shortTag: "BB", explicit: true };
+  }
+  if (/\b(bodyweight|bw)\b/.test(textLower)) {
+    return { category: "none", tag: "bodyweight", shortTag: "BW", explicit: true };
+  }
+  return { category: "dumbbell", tag: "dumbbell", shortTag: "DB", explicit: false };
 }
 
 interface PhasePattern {
@@ -162,25 +257,657 @@ const COMPLEX_PHASE_PATTERNS: readonly PhasePattern[] = [
   }
 ];
 
-function parseSetsAndReps(text: string, defaultSets = 3, defaultStart = 8, defaultEnd = 10) {
-  const m = text.match(/(\d)\s*[x×]\s*(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?/i);
-  if (m) {
-    const sets = Math.min(8, Math.max(1, Number(m[1])));
-    const start = Math.min(30, Math.max(1, Number(m[2])));
-    const end = m[3] ? Math.min(30, Math.max(start, Number(m[3]))) : start;
-    return { workingSets: sets, repRange: { start, end } };
-  }
-  return { workingSets: defaultSets, repRange: { start: defaultStart, end: defaultEnd } };
+interface ParsedScheme {
+  workingSets: number;
+  repRange: { start: number; end: number } | null;
+  durationSeconds: number | null;
+  prescribedLoad: { value: number; unit: "lb" | "kg" } | null;
 }
 
-function buildMovementFromSegment(segment: string, orderIndex: number): ExtractedMovement | null {
-  const cleanSeg = segment
-    .replace(/#[A-Za-z0-9_]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (cleanSeg.length < 3) return null;
+function parseSetsRepsDurationLoad(
+  text: string,
+  defaultSets = 3,
+  defaultStart = 8,
+  defaultEnd = 12
+): ParsedScheme {
+  let prescribedLoad: { value: number; unit: "lb" | "kg" } | null = null;
+  const loadMatch = text.match(/(?:@\s*|with\s+|\b)(\d{1,3}(?:\.\d)?)\s*(lbs?|pounds?|kgs?|kilograms?)\b/i);
+  if (loadMatch) {
+    const val = Number(loadMatch[1]);
+    const unitRaw = loadMatch[2]!.toLowerCase();
+    if (Number.isFinite(val) && val > 0) {
+      prescribedLoad = {
+        value: val,
+        unit: unitRaw.startsWith("k") ? "kg" : "lb"
+      };
+    }
+  }
 
-  const lower = cleanSeg.toLowerCase();
+  // Timed scheme: e.g. "3x60s", "3 x 45 sec", "4x1min"
+  const timedMatch = text.match(
+    /(\d)\s*[x×]\s*(\d{1,3})\s*(s|sec|secs|second|seconds|min|mins|minute|minutes)\b/i
+  );
+  if (timedMatch) {
+    const sets = Math.min(8, Math.max(1, Number(timedMatch[1])));
+    const rawDur = Number(timedMatch[2]);
+    const isMin = timedMatch[3]!.toLowerCase().startsWith("m");
+    const durationSeconds = Math.min(3600, Math.max(5, isMin ? rawDur * 60 : rawDur));
+    return {
+      workingSets: sets,
+      repRange: null,
+      durationSeconds,
+      prescribedLoad
+    };
+  }
+
+  // Rep scheme: e.g. "3x8-10", "4x5", "3 sets of 12-15"
+  const repMatch =
+    text.match(/(\d)\s*[x×]\s*(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?(?!\s*(?:s|sec|min|lb|kg))/i) ??
+    text.match(/(\d)\s*sets?\s*(?:of|[x×])\s*(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?/i);
+  if (repMatch) {
+    const sets = Math.min(8, Math.max(1, Number(repMatch[1])));
+    const start = Math.min(50, Math.max(1, Number(repMatch[2])));
+    const end = repMatch[3] ? Math.min(50, Math.max(start, Number(repMatch[3]))) : start;
+    return {
+      workingSets: sets,
+      repRange: { start, end },
+      durationSeconds: null,
+      prescribedLoad
+    };
+  }
+
+  // Standalone duration on duration movements: e.g. "Plank 60s"
+  const singleDur = text.match(/\b(\d{2,3})\s*(s|sec|secs|seconds)\b/i);
+  if (singleDur && /\b(plank|hold|hang|wall sit|carry)\b/i.test(text)) {
+    return {
+      workingSets: defaultSets,
+      repRange: null,
+      durationSeconds: Math.min(3600, Math.max(10, Number(singleDur[1]))),
+      prescribedLoad
+    };
+  }
+
+  return {
+    workingSets: defaultSets,
+    repRange: { start: defaultStart, end: defaultEnd },
+    durationSeconds: null,
+    prescribedLoad
+  };
+}
+
+function stripListNoiseAndSchemes(raw: string): string {
+  return raw
+    .replace(/#[A-Za-z0-9_]+/g, " ")
+    .replace(/^\s*(?:exercise\s*\d+|#\d+|\d{1,2}\s*[.):\-–]|[-•*▪▸►])\s*/i, "")
+    .replace(/^\s*(?:\d{1,2}:\d{2}(?::\d{2})?)\s*[-–—:]?\s*/, "")
+    .replace(/\b\d\s*[x×]\s*\d{1,3}(?:\s*[-–]\s*\d{1,3})?\s*(?:s|sec|secs|seconds|min|mins|reps?)?\b/gi, " ")
+    .replace(/\b\d\s*sets?\s*(?:of\s*)?\d{1,2}(?:\s*[-–]\s*\d{1,2})?\s*(?:reps?)?\b/gi, " ")
+    .replace(/(?:@\s*|with\s+)\d{1,3}(?:\.\d)?\s*(?:lbs?|pounds?|kgs?|kilograms?)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s\-–—:|,]+|[\s\-–—:|,]+$/g, "")
+    .trim();
+}
+
+interface SingleExerciseRule {
+  regex: RegExp;
+  resolveName: (eq: DetectedEquipment, lower: string) => string;
+  aliases: string[];
+  pattern: ExtractedMovement["movementPattern"];
+  primary: HevyMuscleGroup;
+  secondary: HevyMuscleGroup[];
+  defaultCategory?: HevyEquipmentCategory;
+  defaultTag?: ExtractedMovement["specificHardwareTag"];
+  exerciseType?: ExtractedMovement["exerciseType"];
+  defaultDurationSec?: number;
+}
+
+const SINGLE_EXERCISE_LIBRARY: readonly SingleExerciseRule[] = [
+  // Signature custom / lengthened-biased moves
+  {
+    regex: /\bkatana\b/i,
+    resolveName: () => "Katana Cable Tricep Extension",
+    aliases: ["overhead triceps extension (cable)"],
+    pattern: "elbow_extension",
+    primary: "triceps",
+    secondary: ["shoulders"],
+    defaultCategory: "machine",
+    defaultTag: "dual_adjustable_cable"
+  },
+  {
+    regex: /\bbayesian\b/i,
+    resolveName: () => "Bayesian Cable Curl",
+    aliases: ["bicep curl (cable)"],
+    pattern: "elbow_flexion",
+    primary: "biceps",
+    secondary: ["forearms"],
+    defaultCategory: "machine",
+    defaultTag: "dual_adjustable_cable"
+  },
+
+  // Triceps
+  {
+    regex: /\b(skull\s*crusher|skullcrusher|lying triceps? extension|french press)\b/i,
+    resolveName: (eq) =>
+      eq.explicit && eq.category === "dumbbell"
+        ? "Skullcrusher (Dumbbell)"
+        : "Skullcrusher (Barbell)",
+    aliases: ["skullcrusher (barbell)", "ez bar skullcrusher"],
+    pattern: "elbow_extension",
+    primary: "triceps",
+    secondary: [],
+    defaultCategory: "barbell",
+    defaultTag: "ez_curl_bar"
+  },
+  {
+    regex: /\b(rope\s*(?:triceps?\s*)?push\s*down|triceps?\s*rope\s*push\s*down)\b/i,
+    resolveName: () => "Triceps Rope Pushdown",
+    aliases: ["triceps rope pushdown"],
+    pattern: "elbow_extension",
+    primary: "triceps",
+    secondary: [],
+    defaultCategory: "machine",
+    defaultTag: "dual_adjustable_cable"
+  },
+  {
+    regex: /\b(triceps?\s*push\s*down|cable\s*push\s*down|press\s*down|pushdown)\b/i,
+    resolveName: () => "Triceps Pushdown",
+    aliases: ["triceps pushdown"],
+    pattern: "elbow_extension",
+    primary: "triceps",
+    secondary: [],
+    defaultCategory: "machine",
+    defaultTag: "dual_adjustable_cable"
+  },
+  {
+    regex: /\b(overhead\s*triceps?\s*extension|triceps?\s*overhead\s*extension|triceps?\s*extension)\b/i,
+    resolveName: (eq) =>
+      eq.category === "machine"
+        ? "Overhead Triceps Extension (Cable)"
+        : "Triceps Extension (Dumbbell)",
+    aliases: ["overhead triceps extension (cable)", "triceps extension (dumbbell)"],
+    pattern: "elbow_extension",
+    primary: "triceps",
+    secondary: [],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+
+  // Chest & Horizontal Push
+  {
+    regex: /\b(incline.*(?:press|bench))\b/i,
+    resolveName: (eq) =>
+      eq.explicit && eq.category === "barbell"
+        ? "Incline Bench Press (Barbell)"
+        : "Incline Bench Press (Dumbbell)",
+    aliases: ["incline bench press (dumbbell)", "incline bench press (barbell)"],
+    pattern: "horizontal_push",
+    primary: "chest",
+    secondary: ["shoulders", "triceps"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(pec[-\s]?deck|butterfly)\b/i,
+    resolveName: () => "Butterfly (Pec Deck)",
+    aliases: ["butterfly (pec deck)"],
+    pattern: "horizontal_push",
+    primary: "chest",
+    secondary: ["shoulders"],
+    defaultCategory: "machine",
+    defaultTag: "pec_deck_fly"
+  },
+  {
+    regex: /\b(chest\s*fly|cable\s*fly|cable\s*crossover|db\s*fly|dumbbell\s*fly)\b/i,
+    resolveName: (eq) => (eq.category === "machine" ? "Chest Fly (Cable)" : "Chest Fly (Dumbbell)"),
+    aliases: ["chest fly (cable)", "chest fly (dumbbell)"],
+    pattern: "horizontal_push",
+    primary: "chest",
+    secondary: ["shoulders"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(flat\s*(?:db|dumbbell)\s*(?:bench|press)|(?:db|dumbbell)\s*bench\s*press)\b/i,
+    resolveName: () => "Bench Press (Dumbbell)",
+    aliases: ["bench press (dumbbell)"],
+    pattern: "horizontal_push",
+    primary: "chest",
+    secondary: ["triceps", "shoulders"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(bench\s*press|barbell\s*bench)\b/i,
+    resolveName: (eq) =>
+      eq.explicit && eq.category === "dumbbell"
+        ? "Bench Press (Dumbbell)"
+        : "Bench Press (Barbell)",
+    aliases: ["bench press (barbell)"],
+    pattern: "horizontal_push",
+    primary: "chest",
+    secondary: ["triceps", "shoulders"],
+    defaultCategory: "barbell",
+    defaultTag: "barbell_olympic"
+  },
+  {
+    regex: /\b(chest\s*dips?|weighted\s*dips?|triceps?\s*dips?|\bdips?\b)\b/i,
+    resolveName: () => "Chest Dip",
+    aliases: ["chest dip"],
+    pattern: "horizontal_push",
+    primary: "chest",
+    secondary: ["triceps", "shoulders"],
+    defaultCategory: "none",
+    defaultTag: "dip_bars",
+    exerciseType: "bodyweight_reps"
+  },
+  {
+    regex: /\b(push[-\s]?ups?|deficit\s*push[-\s]?ups?)\b/i,
+    resolveName: () => "Push Up",
+    aliases: ["push up"],
+    pattern: "horizontal_push",
+    primary: "chest",
+    secondary: ["triceps", "shoulders"],
+    defaultCategory: "none",
+    defaultTag: "bodyweight",
+    exerciseType: "bodyweight_reps"
+  },
+
+  // Shoulders
+  {
+    regex: /\b(face[-\s]?pulls?)\b/i,
+    resolveName: () => "Face Pull",
+    aliases: ["face pull"],
+    pattern: "rear_delt",
+    primary: "shoulders",
+    secondary: ["upper_back", "traps"],
+    defaultCategory: "machine",
+    defaultTag: "dual_adjustable_cable"
+  },
+  {
+    regex: /\b(rear[-\s]?delt|reverse[-\s]?fly|reverse[-\s]?pec[-\s]?deck)\b/i,
+    resolveName: (eq, lower) =>
+      /pec[-\s]?deck|machine/.test(lower)
+        ? "Rear Delt Reverse Fly (Machine)"
+        : eq.category === "machine"
+          ? "Rear Delt Reverse Fly (Cable)"
+          : "Rear Delt Reverse Fly (Dumbbell)",
+    aliases: ["rear delt reverse fly (dumbbell)", "rear delt reverse fly (cable)"],
+    pattern: "rear_delt",
+    primary: "shoulders",
+    secondary: ["upper_back"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(lateral\s*raises?|side\s*raises?)\b/i,
+    resolveName: (eq) =>
+      eq.category === "machine" ? "Lateral Raise (Cable)" : "Lateral Raise (Dumbbell)",
+    aliases: ["lateral raise (dumbbell)", "lateral raise (cable)"],
+    pattern: "lateral_delt",
+    primary: "shoulders",
+    secondary: [],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(overhead\s*press|shoulder\s*press|military\s*press|arnold\s*press|\bohp\b)\b/i,
+    resolveName: (eq, lower) =>
+      (eq.explicit && eq.category === "dumbbell") || /shoulder\s*press|arnold/.test(lower)
+        ? "Shoulder Press (Dumbbell)"
+        : "Overhead Press (Barbell)",
+    aliases: ["overhead press (barbell)", "shoulder press (dumbbell)"],
+    pattern: "vertical_push",
+    primary: "shoulders",
+    secondary: ["triceps"],
+    defaultCategory: "barbell",
+    defaultTag: "barbell_olympic"
+  },
+
+  // Biceps
+  {
+    regex: /\b(hammer\s*curls?)\b/i,
+    resolveName: () => "Hammer Curl (Dumbbell)",
+    aliases: ["hammer curl (dumbbell)"],
+    pattern: "elbow_flexion",
+    primary: "biceps",
+    secondary: ["forearms"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(incline\s*(?:db\s*|dumbbell\s*)?curls?)\b/i,
+    resolveName: () => "Incline Curl (Dumbbell)",
+    aliases: ["incline curl (dumbbell)"],
+    pattern: "elbow_flexion",
+    primary: "biceps",
+    secondary: ["forearms"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(preacher\s*curls?)\b/i,
+    resolveName: () => "Preacher Curl (Machine)",
+    aliases: ["preacher curl (machine)"],
+    pattern: "elbow_flexion",
+    primary: "biceps",
+    secondary: ["forearms"],
+    defaultCategory: "machine",
+    defaultTag: "ez_curl_bar"
+  },
+  {
+    regex: /\b(ez[-\s]?bar\s*(?:biceps?\s*)?curls?|ez\s*curls?)\b/i,
+    resolveName: () => "EZ Bar Biceps Curl",
+    aliases: ["ez bar biceps curl"],
+    pattern: "elbow_flexion",
+    primary: "biceps",
+    secondary: ["forearms"],
+    defaultCategory: "barbell",
+    defaultTag: "ez_curl_bar"
+  },
+  {
+    regex: /\b(biceps?\s*curls?|barbell\s*curls?|cable\s*curls?|dumbbell\s*curls?|db\s*curls?)\b/i,
+    resolveName: (eq) =>
+      eq.explicit && eq.category === "barbell"
+        ? "Bicep Curl (Barbell)"
+        : eq.category === "machine"
+          ? "Bicep Curl (Cable)"
+          : "Bicep Curl (Dumbbell)",
+    aliases: ["bicep curl (dumbbell)", "bicep curl (cable)", "bicep curl (barbell)"],
+    pattern: "elbow_flexion",
+    primary: "biceps",
+    secondary: ["forearms"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+
+  // Back
+  {
+    regex: /\b(lat\s*pull\s*downs?|pulldowns?)\b/i,
+    resolveName: () => "Lat Pulldown (Cable)",
+    aliases: ["lat pulldown (cable)"],
+    pattern: "vertical_pull",
+    primary: "lats",
+    secondary: ["biceps", "upper_back"],
+    defaultCategory: "machine",
+    defaultTag: "lat_pulldown_station"
+  },
+  {
+    regex: /\b(chin[-\s]?ups?)\b/i,
+    resolveName: () => "Chin Up",
+    aliases: ["chin up"],
+    pattern: "vertical_pull",
+    primary: "lats",
+    secondary: ["biceps", "upper_back"],
+    defaultCategory: "none",
+    defaultTag: "pullup_bar",
+    exerciseType: "bodyweight_reps"
+  },
+  {
+    regex: /\b(pull[-\s]?ups?)\b/i,
+    resolveName: () => "Pull Up",
+    aliases: ["pull up"],
+    pattern: "vertical_pull",
+    primary: "lats",
+    secondary: ["biceps", "upper_back"],
+    defaultCategory: "none",
+    defaultTag: "pullup_bar",
+    exerciseType: "bodyweight_reps"
+  },
+  {
+    regex: /\b(chest[-\s]?supported.*rows?|incline\s*(?:db|dumbbell)\s*rows?)\b/i,
+    resolveName: () => "Chest Supported Incline Row (Dumbbell)",
+    aliases: ["chest supported incline row (dumbbell)"],
+    pattern: "horizontal_pull",
+    primary: "upper_back",
+    secondary: ["lats", "biceps"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(seated\s*(?:cable\s*)?rows?|cable\s*rows?)\b/i,
+    resolveName: () => "Seated Cable Row - Bar Grip",
+    aliases: ["seated cable row - bar grip"],
+    pattern: "horizontal_pull",
+    primary: "upper_back",
+    secondary: ["lats", "biceps"],
+    defaultCategory: "machine",
+    defaultTag: "seated_row_cable"
+  },
+  {
+    regex: /\b(bent[-\s]?over\s*rows?|barbell\s*rows?|pendlay\s*rows?)\b/i,
+    resolveName: () => "Bent Over Row (Barbell)",
+    aliases: ["bent over row (barbell)"],
+    pattern: "horizontal_pull",
+    primary: "upper_back",
+    secondary: ["lats", "biceps", "lower_back"],
+    defaultCategory: "barbell",
+    defaultTag: "barbell_olympic"
+  },
+  {
+    regex: /\b(dumbbell\s*rows?|db\s*rows?|one[-\s]?arm\s*rows?|single[-\s]?arm\s*rows?)\b/i,
+    resolveName: () => "Dumbbell Row",
+    aliases: ["dumbbell row"],
+    pattern: "horizontal_pull",
+    primary: "lats",
+    secondary: ["upper_back", "biceps"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(pullovers?)\b/i,
+    resolveName: () => "Pullover (Dumbbell)",
+    aliases: ["pullover (dumbbell)"],
+    pattern: "vertical_pull",
+    primary: "lats",
+    secondary: ["chest", "triceps"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+
+  // Legs
+  {
+    regex: /\b(single[-\s]?leg\s*(?:romanian\s*deadlifts?|rdls?)|b[-\s]?stance\s*rdls?)\b/i,
+    resolveName: () => "Single Leg Romanian Deadlift (Dumbbell)",
+    aliases: ["single leg romanian deadlift (dumbbell)"],
+    pattern: "hip_dominant",
+    primary: "hamstrings",
+    secondary: ["glutes", "lower_back"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(romanian\s*deadlifts?|rdls?)\b/i,
+    resolveName: (eq) =>
+      eq.explicit && eq.category === "dumbbell"
+        ? "Romanian Deadlift (Dumbbell)"
+        : "Romanian Deadlift (Barbell)",
+    aliases: ["romanian deadlift (barbell)", "romanian deadlift (dumbbell)"],
+    pattern: "hip_dominant",
+    primary: "hamstrings",
+    secondary: ["glutes", "lower_back"],
+    defaultCategory: "barbell",
+    defaultTag: "barbell_olympic"
+  },
+  {
+    regex: /\b(hip\s*thrusts?|glute\s*bridges?)\b/i,
+    resolveName: () => "Hip Thrust (Barbell)",
+    aliases: ["hip thrust (barbell)"],
+    pattern: "hip_dominant",
+    primary: "glutes",
+    secondary: ["hamstrings"],
+    defaultCategory: "barbell",
+    defaultTag: "barbell_olympic"
+  },
+  {
+    regex: /\b(deadlifts?)\b/i,
+    resolveName: () => "Deadlift (Barbell)",
+    aliases: ["deadlift (barbell)"],
+    pattern: "hip_dominant",
+    primary: "hamstrings",
+    secondary: ["glutes", "lower_back"],
+    defaultCategory: "barbell",
+    defaultTag: "barbell_olympic"
+  },
+  {
+    regex: /\b(bulgarian\s*split\s*squats?|split\s*squats?|walking\s*lunges?|lunges?)\b/i,
+    resolveName: () => "Bulgarian Split Squat",
+    aliases: ["bulgarian split squat"],
+    pattern: "knee_dominant",
+    primary: "quadriceps",
+    secondary: ["glutes", "hamstrings"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(goblet\s*squats?)\b/i,
+    resolveName: () => "Goblet Squat",
+    aliases: ["goblet squat"],
+    pattern: "knee_dominant",
+    primary: "quadriceps",
+    secondary: ["glutes"],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+  {
+    regex: /\b(hack\s*squats?|pendulum\s*squats?)\b/i,
+    resolveName: (_eq, lower) => (/pendulum/.test(lower) ? "Pendulum Squat" : "Hack Squat (Machine)"),
+    aliases: ["hack squat (machine)"],
+    pattern: "knee_dominant",
+    primary: "quadriceps",
+    secondary: ["glutes"],
+    defaultCategory: "machine",
+    defaultTag: "hack_or_pendulum_squat"
+  },
+  {
+    regex: /\b(leg\s*press)\b/i,
+    resolveName: () => "Leg Press (Machine)",
+    aliases: ["leg press (machine)"],
+    pattern: "knee_dominant",
+    primary: "quadriceps",
+    secondary: ["glutes", "hamstrings"],
+    defaultCategory: "machine",
+    defaultTag: "leg_press"
+  },
+  {
+    regex: /\b(leg\s*extensions?)\b/i,
+    resolveName: () => "Leg Extension (Machine)",
+    aliases: ["leg extension (machine)"],
+    pattern: "knee_dominant",
+    primary: "quadriceps",
+    secondary: [],
+    defaultCategory: "machine",
+    defaultTag: "leg_extension_curl"
+  },
+  {
+    regex: /\b(leg\s*curls?|hamstring\s*curls?)\b/i,
+    resolveName: () => "Seated Leg Curl (Machine)",
+    aliases: ["seated leg curl (machine)"],
+    pattern: "hip_dominant",
+    primary: "hamstrings",
+    secondary: ["calves"],
+    defaultCategory: "machine",
+    defaultTag: "leg_extension_curl"
+  },
+  {
+    regex: /\b(smith\s*(?:machine\s*)?squats?)\b/i,
+    resolveName: () => "Squat (Smith Machine)",
+    aliases: ["squat (smith machine)"],
+    pattern: "knee_dominant",
+    primary: "quadriceps",
+    secondary: ["glutes"],
+    defaultCategory: "machine",
+    defaultTag: "smith_machine"
+  },
+  {
+    regex: /\b(squats?|back\s*squats?|front\s*squats?)\b/i,
+    resolveName: (eq) =>
+      eq.explicit && eq.category === "dumbbell" ? "Goblet Squat" : "Squat (Barbell)",
+    aliases: ["squat (barbell)"],
+    pattern: "knee_dominant",
+    primary: "quadriceps",
+    secondary: ["glutes", "hamstrings"],
+    defaultCategory: "barbell",
+    defaultTag: "barbell_olympic"
+  },
+  {
+    regex: /\b(calf\s*raises?)\b/i,
+    resolveName: (eq) =>
+      eq.explicit && eq.category === "machine"
+        ? "Standing Calf Raise (Machine)"
+        : "Standing Calf Raise (Dumbbell)",
+    aliases: ["standing calf raise (dumbbell)", "standing calf raise (machine)"],
+    pattern: "calf",
+    primary: "calves",
+    secondary: [],
+    defaultCategory: "dumbbell",
+    defaultTag: "dumbbell"
+  },
+
+  // Core & Conditioning
+  {
+    regex: /\b(hanging\s*(?:leg|knee)\s*raises?|leg\s*raises?)\b/i,
+    resolveName: () => "Hanging Leg Raise",
+    aliases: ["hanging leg raise"],
+    pattern: "core",
+    primary: "abdominals",
+    secondary: [],
+    defaultCategory: "none",
+    defaultTag: "pullup_bar",
+    exerciseType: "bodyweight_reps"
+  },
+  {
+    regex: /\b(cable\s*crunch(?:es)?|rope\s*crunch(?:es)?|crunch(?:es)?|sit[-\s]?ups?)\b/i,
+    resolveName: (eq, lower) =>
+      eq.category === "machine" || /cable|rope/.test(lower) ? "Cable Crunch" : "Cable Crunch",
+    aliases: ["cable crunch"],
+    pattern: "core",
+    primary: "abdominals",
+    secondary: [],
+    defaultCategory: "machine",
+    defaultTag: "dual_adjustable_cable"
+  },
+  {
+    regex: /\b(planks?|side\s*planks?|dead\s*bugs?|hollow\s*holds?)\b/i,
+    resolveName: () => "Plank",
+    aliases: ["plank"],
+    pattern: "core",
+    primary: "abdominals",
+    secondary: [],
+    defaultCategory: "none",
+    defaultTag: "bodyweight",
+    exerciseType: "duration",
+    defaultDurationSec: 60
+  },
+  {
+    regex: /\b(kettlebell\s*swings?|kb\s*swings?)\b/i,
+    resolveName: () => "Kettlebell Swing",
+    aliases: ["kettlebell swing"],
+    pattern: "hip_dominant",
+    primary: "glutes",
+    secondary: ["hamstrings", "lower_back"],
+    defaultCategory: "kettlebell",
+    defaultTag: "kettlebell"
+  },
+  {
+    regex: /\b(turkish\s*get[-\s]?ups?)\b/i,
+    resolveName: () => "KB Turkish Get-Up",
+    aliases: ["turkish get up"],
+    pattern: "carry_or_complex",
+    primary: "full_body",
+    secondary: ["shoulders", "abdominals"],
+    defaultCategory: "kettlebell",
+    defaultTag: "kettlebell"
+  }
+];
+
+function buildMovementFromSegment(segment: string, orderIndex: number): ExtractedMovement | null {
+  const rawCollapsed = segment.replace(/#[A-Za-z0-9_]+/g, " ").replace(/\s+/g, " ").trim();
+  if (rawCollapsed.length < 3) return null;
+
+  const cleanTitleCandidate = stripListNoiseAndSchemes(rawCollapsed);
+  if (cleanTitleCandidate.length < 2) return null;
+
+  const lower = cleanTitleCandidate.toLowerCase();
   const eq = detectEquipment(lower);
 
   // 1. Around the World (Standing KB / Plate / DB Core & Shoulder Orbit vs Supine Chest Arc)
@@ -191,7 +918,7 @@ function buildMovementFromSegment(segment: string, orderIndex: number): Extracte
       : /\b(dumbbell|db)\b/.test(lower)
         ? { category: "dumbbell" as const, tag: "dumbbell" as const, shortTag: "DB" }
         : { category: "kettlebell" as const, tag: "kettlebell" as const, shortTag: "KB" };
-    const sr = parseSetsAndReps(cleanSeg, 3, 10, 12);
+    const sr = parseSetsRepsDurationLoad(rawCollapsed, 3, 10, 12);
     const title = isSupineChest
       ? "Around the World (Dumbbell)"
       : `${aroundEq.shortTag} Around the World`;
@@ -212,9 +939,9 @@ function buildMovementFromSegment(segment: string, orderIndex: number): Extracte
       restSeconds: 60,
       warmupSets: 0,
       workingSets: sr.workingSets,
-      repRange: sr.repRange,
+      repRange: sr.repRange ?? { start: 10, end: 12 },
       durationSeconds: null,
-      prescribedLoad: aroundEq.category === "plate" ? { value: 25, unit: "lb" } : { value: 25, unit: "lb" },
+      prescribedLoad: sr.prescribedLoad ?? { value: 25, unit: "lb" },
       coachingCue: isSupineChest
         ? "Slight elbow bend, sweep dumbbells smoothly in a 180-degree halo on bench."
         : "Brace ribs down, pass weight smoothly around hips/torso with zero hip sway; reverse direction halfway."
@@ -238,20 +965,23 @@ function buildMovementFromSegment(segment: string, orderIndex: number): Extracte
   }
 
   const hasComplexConnector =
-    /\bcomplex\b|\bflow\b|->|→|\+|with a /i.test(cleanSeg) || uniquePhases.length >= 2;
+    /\bcomplex\b|\bflow\b|->|→|\+|with a /i.test(rawCollapsed) || uniquePhases.length >= 3;
 
   if (uniquePhases.length >= 2 && hasComplexConnector) {
+    const complexEq: DetectedEquipment = eq.explicit
+      ? eq
+      : { category: "barbell", tag: "barbell_olympic", shortTag: "BB", explicit: false };
     const hasBottleneck = uniquePhases.some((p) => p.isBottleneck);
     const complexPhases = uniquePhases.map((p, idx) => ({
       phaseName: p.phaseName,
       primaryMuscle: p.primaryMuscle,
       isStrengthBottleneck: hasBottleneck ? p.isBottleneck : idx === uniquePhases.length - 1
     }));
-    const shortChain = `${eq.shortTag} ${uniquePhases.map((p) => p.shortName).join(" -> ")}`.slice(
+    const shortChain = `${complexEq.shortTag} ${uniquePhases.map((p) => p.shortName).join(" -> ")}`.slice(
       0,
       36
     );
-    const sr = parseSetsAndReps(cleanSeg, 4, 5, 6);
+    const sr = parseSetsRepsDurationLoad(rawCollapsed, 4, 5, 6);
     const bottleneckName =
       complexPhases.find((p) => p.isStrengthBottleneck)?.phaseName ?? "Overhead Press";
 
@@ -265,8 +995,8 @@ function buildMovementFromSegment(segment: string, orderIndex: number): Extracte
       movementPattern: "carry_or_complex",
       resistanceProfile: "mid_range",
       exerciseType: "weight_reps",
-      requiredEquipmentCategory: eq.category,
-      specificHardwareTag: eq.tag,
+      requiredEquipmentCategory: complexEq.category,
+      specificHardwareTag: complexEq.tag,
       primaryMuscle: "full_body",
       secondaryMuscles: Array.from(
         new Set(uniquePhases.map((p) => p.primaryMuscle).filter((m) => m !== "full_body"))
@@ -275,181 +1005,169 @@ function buildMovementFromSegment(segment: string, orderIndex: number): Extracte
       restSeconds: 120,
       warmupSets: 1,
       workingSets: sr.workingSets,
-      repRange: sr.repRange,
+      repRange: sr.repRange ?? { start: 5, end: 6 },
       durationSeconds: null,
       prescribedLoad:
-        eq.category === "barbell" ? { value: 95, unit: "lb" } : { value: 35, unit: "lb" },
+        sr.prescribedLoad ??
+        (complexEq.category === "barbell" ? { value: 95, unit: "lb" } : { value: 35, unit: "lb" }),
       coachingCue: `Unbroken chain (${uniquePhases.map((p) => p.shortName).join(" -> ")}); pace load by ${bottleneckName} bottleneck.`
     };
   }
 
-  // 3. Single Recognized Exercise Fallback
-  const SINGLE_EXERCISE_LIBRARY: Array<{
-    regex: RegExp;
-    rawName: string;
-    aliases: string[];
-    pattern: ExtractedMovement["movementPattern"];
-    primary: HevyMuscleGroup;
-    secondary: HevyMuscleGroup[];
-  }> = [
-    {
-      regex: /\bkatana\b/i,
-      rawName: "Katana Cable Tricep Extension",
-      aliases: ["overhead triceps extension (cable)"],
-      pattern: "elbow_extension",
-      primary: "triceps",
-      secondary: ["shoulders"]
-    },
-    {
-      regex: /\bbayesian\b/i,
-      rawName: "Bayesian Cable Curl",
-      aliases: ["bicep curl (cable)"],
-      pattern: "elbow_flexion",
-      primary: "biceps",
-      secondary: ["forearms"]
-    },
-    {
-      regex: /\b(incline.*press|incline.*bench)\b/i,
-      rawName: "Incline Bench Press (Dumbbell)",
-      aliases: ["incline bench press (dumbbell)"],
-      pattern: "horizontal_push",
-      primary: "chest",
-      secondary: ["shoulders", "triceps"]
-    },
-    {
-      regex: /\b(bench press)\b/i,
-      rawName: "Bench Press (Barbell)",
-      aliases: ["bench press (barbell)"],
-      pattern: "horizontal_push",
-      primary: "chest",
-      secondary: ["triceps", "shoulders"]
-    },
-    {
-      regex: /\b(overhead press|shoulder press|military press|ohp)\b/i,
-      rawName: eq.category === "dumbbell" ? "Shoulder Press (Dumbbell)" : "Overhead Press (Barbell)",
-      aliases:
-        eq.category === "dumbbell"
-          ? ["shoulder press (dumbbell)"]
-          : ["overhead press (barbell)"],
-      pattern: "vertical_push",
-      primary: "shoulders",
-      secondary: ["triceps"]
-    },
-    {
-      regex: /\b(lateral raise)\b/i,
-      rawName: eq.category === "machine" ? "Lateral Raise (Cable)" : "Lateral Raise (Dumbbell)",
-      aliases:
-        eq.category === "machine" ? ["lateral raise (cable)"] : ["lateral raise (dumbbell)"],
-      pattern: "lateral_delt",
-      primary: "shoulders",
-      secondary: []
-    },
-    {
-      regex: /\b(romanian deadlift|rdl)\b/i,
-      rawName:
-        eq.category === "dumbbell"
-          ? "Romanian Deadlift (Dumbbell)"
-          : "Romanian Deadlift (Barbell)",
-      aliases:
-        eq.category === "dumbbell"
-          ? ["romanian deadlift (dumbbell)"]
-          : ["romanian deadlift (barbell)"],
-      pattern: "hip_dominant",
-      primary: "hamstrings",
-      secondary: ["glutes", "lower_back"]
-    },
-    {
-      regex: /\b(deadlift)\b/i,
-      rawName: "Deadlift (Barbell)",
-      aliases: ["deadlift (barbell)"],
-      pattern: "hip_dominant",
-      primary: "hamstrings",
-      secondary: ["glutes", "lower_back"]
-    },
-    {
-      regex: /\b(goblet squat)\b/i,
-      rawName: "Goblet Squat",
-      aliases: ["goblet squat"],
-      pattern: "knee_dominant",
-      primary: "quadriceps",
-      secondary: ["glutes"]
-    },
-    {
-      regex: /\b(squat)\b/i,
-      rawName: "Squat (Barbell)",
-      aliases: ["squat (barbell)"],
-      pattern: "knee_dominant",
-      primary: "quadriceps",
-      secondary: ["glutes"]
-    },
-    {
-      regex: /\b(kettlebell swing|kb swing)\b/i,
-      rawName: "Kettlebell Swing",
-      aliases: ["kettlebell swing"],
-      pattern: "hip_dominant",
-      primary: "glutes",
-      secondary: ["hamstrings", "lower_back"]
-    },
-    {
-      regex: /\b(turkish get[-\s]?up)\b/i,
-      rawName: "KB Turkish Get-Up",
-      aliases: ["turkish get up"],
-      pattern: "carry_or_complex",
-      primary: "full_body",
-      secondary: ["shoulders", "abdominals"]
-    },
-    {
-      regex: /\b(lat pulldown)\b/i,
-      rawName: "Lat Pulldown (Cable)",
-      aliases: ["lat pulldown (cable)"],
-      pattern: "vertical_pull",
-      primary: "lats",
-      secondary: ["biceps"]
-    },
-    {
-      regex: /\b(pull[-\s]?up|chin[-\s]?up)\b/i,
-      rawName: "Pull Up",
-      aliases: ["pull up"],
-      pattern: "vertical_pull",
-      primary: "lats",
-      secondary: ["biceps"]
-    }
-  ];
-
+  // 3. Curated Single Exercise Library
   for (const cand of SINGLE_EXERCISE_LIBRARY) {
     if (cand.regex.test(lower)) {
-      const sr = parseSetsAndReps(cleanSeg, 3, 8, 12);
+      const sr = parseSetsRepsDurationLoad(rawCollapsed, 3, 8, 12);
+      const resolvedName = cand.resolveName(eq, lower);
+      const effectiveCategory: HevyEquipmentCategory =
+        cand.exerciseType === "bodyweight_reps" || cand.exerciseType === "duration"
+          ? "none"
+          : eq.explicit
+            ? eq.category
+            : (cand.defaultCategory ?? eq.category);
+      const effectiveTag: ExtractedMovement["specificHardwareTag"] =
+        eq.explicit
+          ? eq.tag
+          : (cand.defaultTag ?? eq.tag);
+      const isDuration = cand.exerciseType === "duration" || sr.durationSeconds != null;
+      const durationSec = isDuration
+        ? (sr.durationSeconds ?? cand.defaultDurationSec ?? 60)
+        : null;
+
       return {
         orderIndex,
-        rawName: cand.rawName,
+        rawName: resolvedName,
         canonicalAliases: cand.aliases,
         timestampStartSec: orderIndex * 15,
         isChainedComplex: false,
         movementPattern: cand.pattern,
         resistanceProfile: "mid_range",
-        exerciseType: cand.rawName === "Pull Up" ? "bodyweight_reps" : "weight_reps",
-        requiredEquipmentCategory: cand.rawName === "Pull Up" ? "none" : eq.category,
-        specificHardwareTag: cand.rawName === "Pull Up" ? "pullup_bar" : eq.tag,
+        exerciseType: isDuration ? "duration" : (cand.exerciseType ?? "weight_reps"),
+        requiredEquipmentCategory: effectiveCategory,
+        specificHardwareTag: effectiveTag,
         primaryMuscle: cand.primary,
         secondaryMuscles: cand.secondary,
         supersetGroup: null,
-        restSeconds: 90,
+        restSeconds: isDuration ? 60 : 90,
         warmupSets: 0,
         workingSets: sr.workingSets,
-        repRange: sr.repRange,
-        durationSeconds: null,
-        prescribedLoad: null,
-        coachingCue: "Controlled eccentric, full range of motion, stop 1-2 reps shy of form breakdown."
+        repRange: isDuration ? null : (sr.repRange ?? { start: 8, end: 12 }),
+        durationSeconds: durationSec,
+        prescribedLoad: isDuration || cand.exerciseType === "bodyweight_reps" ? null : sr.prescribedLoad,
+        coachingCue: isDuration
+          ? "Brace ribs and pelvis neutral; breathe steadily throughout the hold."
+          : "Controlled eccentric, full range of motion, stop 1-2 reps shy of form breakdown."
       };
     }
+  }
+
+  // 4. Generic Named Lift Catch-All (e.g., "Meadows Row 3x10", "JM Press 3x8", "Lu Raise 3x15")
+  // Requires at least one genuine biomechanical movement keyword so non-workout sentences ("Me at the zoo") are rejected!
+  const LIFT_ACTION_REGEX =
+    /\b(press|curl|extension|pushdown|pulldown|row|squat|deadlift|rdl|lunge|raise|fly|flye|dip|pull[-\s]?up|chin[-\s]?up|push[-\s]?up|plank|crunch|sit[-\s]?up|thrust|bridge|clean|snatch|jerk|thruster|swing|carry|shrug|pullover)\b/i;
+  if (LIFT_ACTION_REGEX.test(lower) && cleanTitleCandidate.length <= 56) {
+    const sr = parseSetsRepsDurationLoad(rawCollapsed, 3, 8, 12);
+    const primary: HevyMuscleGroup = /row|pulldown|pull[-\s]?up|chin/.test(lower)
+      ? "upper_back"
+      : /curl/.test(lower)
+        ? "biceps"
+        : /extension|pushdown|jm press/.test(lower)
+          ? "triceps"
+          : /squat|lunge/.test(lower)
+            ? "quadriceps"
+            : /deadlift|rdl|thrust|bridge|swing/.test(lower)
+              ? "hamstrings"
+              : /raise|shrug|clean|snatch|jerk/.test(lower)
+                ? "shoulders"
+                : /plank|crunch|sit[-\s]?up|carry/.test(lower)
+                  ? "abdominals"
+                  : "chest";
+    const pattern: ExtractedMovement["movementPattern"] =
+      primary === "upper_back"
+        ? "horizontal_pull"
+        : primary === "biceps"
+          ? "elbow_flexion"
+          : primary === "triceps"
+            ? "elbow_extension"
+            : primary === "quadriceps"
+              ? "knee_dominant"
+              : primary === "hamstrings"
+                ? "hip_dominant"
+                : primary === "shoulders"
+                  ? "lateral_delt"
+                  : primary === "abdominals"
+                    ? "core"
+                    : "horizontal_push";
+
+    return {
+      orderIndex,
+      rawName: cleanTitleCandidate.slice(0, 48),
+      canonicalAliases: [cleanTitleCandidate.toLowerCase()],
+      timestampStartSec: orderIndex * 15,
+      isChainedComplex: false,
+      movementPattern: pattern,
+      resistanceProfile: "mid_range",
+      exerciseType: sr.durationSeconds ? "duration" : "weight_reps",
+      requiredEquipmentCategory: sr.durationSeconds ? "none" : eq.category,
+      specificHardwareTag: sr.durationSeconds ? "bodyweight" : eq.tag,
+      primaryMuscle: primary,
+      secondaryMuscles: [],
+      supersetGroup: null,
+      restSeconds: 90,
+      warmupSets: 0,
+      workingSets: sr.workingSets,
+      repRange: sr.durationSeconds ? null : sr.repRange,
+      durationSeconds: sr.durationSeconds,
+      prescribedLoad: sr.prescribedLoad,
+      coachingCue: "Controlled eccentric, full range of motion, consistent tempo."
+    };
   }
 
   return null;
 }
 
+function inferRoutineTitleFromMovements(
+  movements: readonly ExtractedMovement[],
+  rawHeader: string
+): string {
+  const cleanedHeader = stripListNoiseAndSchemes(rawHeader.split("|")[0] ?? "");
+  // If rawHeader was just the first exercise line (e.g. "1. Incline DB Press 3x8-10") and there are multiple exercises,
+  // infer a crisp split title rather than naming the whole routine after Exercise 1!
+  if (movements.length === 1) {
+    return movements[0]!.rawName.slice(0, 44);
+  }
+  const firstRawNorm = movements[0]!.rawName.toLowerCase();
+  const headerLooksLikeSingleExercise =
+    !cleanedHeader ||
+    /^\d+\s*[.):\-]/.test(rawHeader.trim()) ||
+    firstRawNorm.includes(cleanedHeader.toLowerCase()) ||
+    cleanedHeader.toLowerCase().includes(firstRawNorm.split("(")[0]!.trim());
+
+  if (!headerLooksLikeSingleExercise && cleanedHeader.length >= 4 && cleanedHeader.length <= 42) {
+    return cleanedHeader;
+  }
+
+  const muscles = new Set(movements.map((m) => m.primaryMuscle));
+  const hasComplex = movements.some((m) => m.isChainedComplex);
+  const hasPush = muscles.has("chest") || muscles.has("shoulders") || muscles.has("triceps");
+  const hasPull = muscles.has("lats") || muscles.has("upper_back") || muscles.has("biceps");
+  const hasLegs =
+    muscles.has("quadriceps") ||
+    muscles.has("hamstrings") ||
+    muscles.has("glutes") ||
+    muscles.has("calves");
+
+  if (hasPush && !hasPull && !hasLegs) return hasComplex ? "Push & Complex" : "Push Session";
+  if (hasPull && !hasPush && !hasLegs) return "Pull Session";
+  if (hasLegs && !hasPush && !hasPull) return "Leg Session";
+  if (hasPush && hasPull && !hasLegs) return "Upper Session";
+  if (hasComplex) return "Complex & Conditioning";
+  return "Full Body Session";
+}
+
 /**
  * Deterministic ($0, 0-token) workout extractor from YouTube title/description,
- * Instagram Reel caption, or user-typed compound flow (e.g., "DL -> Clean -> OHP + KB Around the World").
+ * Instagram Reel caption, or user-typed movement list.
  */
 export function extractWorkoutFromTextDeterministic(params: {
   title: string;
@@ -457,43 +1175,66 @@ export function extractWorkoutFromTextDeterministic(params: {
   creatorHandle?: string | null;
   sourcePlatform: VideoWorkoutExtract["sourcePlatform"];
   sourceUrl: string | null;
+  /** Set false on live user URLs/prompts to throw NoWorkoutDetectedError instead of minting non-workout titles */
+  allowGenericFallback?: boolean;
 }): VideoWorkoutExtract {
   const combinedHeader = params.title.trim();
   const bodyText = (params.descriptionOrCaption ?? "").trim();
 
-  // Split multi-exercise lists separated by newlines, semicolons, or "+" ONLY when "+" separates distinct non-complex items
-  const candidateLines = [
+  // Deduplicate identical lines when title was derived from the first line of descriptionOrCaption
+  const rawLines = [
     ...combinedHeader.split(/[\r\n;•]+/).map((l) => l.trim()).filter(Boolean),
     ...bodyText.split(/[\r\n;•]+/).map((l) => l.trim()).filter(Boolean)
   ];
 
+  // Also split comma-separated exercise lists when a single line contains multiple schemes (e.g. "Bench Press 3x8, Incline DB Press 3x10")
+  const candidateLines: string[] = [];
+  for (const line of rawLines) {
+    if (
+      line.includes(",") &&
+      !/->|→/.test(line) &&
+      (line.match(/\d\s*[x×]\s*\d/g)?.length ?? 0) >= 2
+    ) {
+      candidateLines.push(
+        ...line
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      );
+    } else {
+      candidateLines.push(line);
+    }
+  }
+
   const movements: ExtractedMovement[] = [];
-  const seenNames = new Set<string>();
+  const seenKeys = new Set<string>();
 
   for (const line of candidateLines) {
-    // Also check if a single prompt splits distinct exercises via " ; " or " & " after a complex (e.g., "DL -> Clean -> OHP, KB Around the World")
     const subSegments =
       /around the world/i.test(line) && /(->|→|\bclean\b|\bdeadlift\b)/i.test(line)
-        ? line.split(/\s*(?:,|\band\b|\+)\s*(?=(?:kb|kettlebell|plate|db|dumbbell)?\s*around the world)/i)
+        ? line.split(
+            /\s*(?:,|\band\b|\+)\s*(?=(?:kb|kettlebell|plate|db|dumbbell)?\s*around the world)/i
+          )
         : [line];
 
     for (const seg of subSegments) {
       const m = buildMovementFromSegment(seg, movements.length);
-      if (m && !seenNames.has(m.rawName.toLowerCase())) {
-        seenNames.add(m.rawName.toLowerCase());
-        movements.push(m);
+      if (m) {
+        const dedupeKey = `${m.rawName.toLowerCase()}::${m.specificHardwareTag}`;
+        if (!seenKeys.has(dedupeKey)) {
+          seenKeys.add(dedupeKey);
+          movements.push(m);
+        }
       }
     }
-    if (movements.length >= 10) break;
+    if (movements.length >= 12) break;
   }
 
-  // Guaranteed clean fallback if video title was generic
   if (movements.length === 0) {
-    const cleanTitle = combinedHeader
-      .replace(/#[A-Za-z0-9_]+/g, "")
-      .split("|")[0]!
-      .trim()
-      .slice(0, 36);
+    if (params.allowGenericFallback === false) {
+      throw new NoWorkoutDetectedError();
+    }
+    const cleanTitle = stripListNoiseAndSchemes(combinedHeader.split("|")[0] ?? "").slice(0, 36);
     const eq = detectEquipment(`${combinedHeader} ${bodyText}`.toLowerCase());
     movements.push({
       orderIndex: 0,
@@ -519,11 +1260,7 @@ export function extractWorkoutFromTextDeterministic(params: {
     });
   }
 
-  const conciseRoutineTitle =
-    movements.length === 1
-      ? movements[0]!.rawName
-      : combinedHeader.split("|")[0]!.replace(/#[A-Za-z0-9_]+/g, "").trim().slice(0, 48) ||
-        "Comp - Reel Flow";
+  const conciseRoutineTitle = inferRoutineTitleFromMovements(movements, combinedHeader);
 
   return VideoWorkoutExtractSchema.parse({
     sourcePlatform: params.sourcePlatform,
@@ -534,7 +1271,7 @@ export function extractWorkoutFromTextDeterministic(params: {
     processingModeUsed: "static_1fps",
     routineTitle: conciseRoutineTitle,
     routineSummary: `Compiled ${movements.length} movement${movements.length === 1 ? "" : "s"} from ${params.sourcePlatform === "instagram_reel" ? "Instagram Reel" : "workout video"}.`,
-    estimatedMinutes: Math.max(12, movements.length * 10),
+    estimatedMinutes: Math.max(12, movements.length * 9),
     movements
   });
 }
@@ -549,6 +1286,7 @@ export async function extractWorkoutFromCaptionOrText(params: {
   sourcePlatform?: VideoWorkoutExtract["sourcePlatform"];
   sourceUrl?: string | null;
   creatorHandle?: string | null;
+  allowGenericFallback?: boolean;
 }): Promise<{ extract: VideoWorkoutExtract; usedGemini: boolean }> {
   const platform = params.sourcePlatform ?? "instagram_reel";
   if (params.apiKey?.trim()) {
@@ -575,17 +1313,19 @@ export async function extractWorkoutFromCaptionOrText(params: {
         };
         if (Array.isArray(raw.movements) && raw.movements.length > 0) {
           const det = extractWorkoutFromTextDeterministic({
-            title: raw.routineTitle ?? params.text.slice(0, 50),
+            title: raw.routineTitle ?? params.text.split(/[\r\n;]+/)[0]?.slice(0, 50) ?? "Workout",
             descriptionOrCaption: params.text,
             creatorHandle: params.creatorHandle,
             sourcePlatform: platform,
-            sourceUrl: params.sourceUrl ?? null
+            sourceUrl: params.sourceUrl ?? null,
+            allowGenericFallback: params.allowGenericFallback
           });
           return { extract: det, usedGemini: true };
         }
       }
-    } catch {
-      // Fall through to zero-fail deterministic biomechanics parser
+    } catch (err) {
+      if (err instanceof NoWorkoutDetectedError) throw err;
+      // Fall through to deterministic biomechanics parser on 402/429/network error
     }
   }
 
@@ -595,7 +1335,8 @@ export async function extractWorkoutFromCaptionOrText(params: {
       descriptionOrCaption: params.text,
       creatorHandle: params.creatorHandle,
       sourcePlatform: platform,
-      sourceUrl: params.sourceUrl ?? null
+      sourceUrl: params.sourceUrl ?? null,
+      allowGenericFallback: params.allowGenericFallback
     }),
     usedGemini: false
   };

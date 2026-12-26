@@ -3,14 +3,19 @@ import { unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import { compileWorkoutToHevyPlan } from "@reeltorack/compiler";
 import {
+  compileWorkoutToHevyPlan,
+  generateGymTailoredWorkoutPlan
+} from "@reeltorack/compiler";
+import {
+  detectSplitPlanIntent,
   extractWorkoutFromCaptionOrText,
   extractWorkoutFromTextDeterministic,
   extractWorkoutFromVideoFile,
   extractWorkoutFromYoutubeUrl,
   fetchYoutubePublicMetadata,
   getSampleWorkoutScenarioById,
+  NoWorkoutDetectedError,
   parseWorkoutVideoUrl,
   probePublicSocialUrl
 } from "@reeltorack/gemini-video";
@@ -91,7 +96,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           {
             error:
-              "Server GEMINI_API_KEY is not configured yet. Paste your free Google AI Studio key in the top bar or try the 3 pre-loaded Sample Workouts!",
+              "Gemini API key required for video file analysis — add an optional key in Settings (⚙) or paste the exercise list.",
             reasonCode: "MISSING_GEMINI_KEY"
           },
           { status: 400 }
@@ -123,7 +128,8 @@ export async function POST(req: NextRequest) {
               title: file.name || "Uploaded Workout Clip",
               descriptionOrCaption: captionHint.trim(),
               sourcePlatform,
-              sourceUrl
+              sourceUrl,
+              allowGenericFallback: false
             });
           } else {
             const msg = vidErr instanceof Error ? vidErr.message : "Video analysis error";
@@ -131,7 +137,7 @@ export async function POST(req: NextRequest) {
               {
                 error:
                   msg.includes("402") || msg.includes("credits")
-                    ? "Server Gemini video credits are currently depleted — add your own Gemini API key in the top bar or include the Reel's exercise list below."
+                    ? "Server video credits are currently paused — add an optional Gemini key in Settings (⚙) or paste the exercise list."
                     : `Could not analyze video clip: ${msg.slice(0, 140)}`
               },
               { status: 503 }
@@ -197,14 +203,40 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 1b. Direct Reel Caption / Compound Exercise Flow Text Compiler
+    // 1b. Direct Reel Caption / Compound Exercise Flow Text Compiler (or Split Request Router)
     if (body.textPrompt?.trim()) {
+      const splitIntent = detectSplitPlanIntent(body.textPrompt);
+      if (splitIntent) {
+        const extract = generateGymTailoredWorkoutPlan({
+          gym,
+          focus: splitIntent.focus,
+          durationMinutes: splitIntent.durationMinutes
+        });
+        const liveTemplates = resolvedHevy
+          ? await resolvedHevy.client.getAllExerciseTemplates().catch(() => null)
+          : null;
+        const plan = compileWorkoutToHevyPlan(extract, gym, {
+          liveTemplates,
+          useShortNames
+        });
+        return NextResponse.json({
+          status: "READY",
+          cached: true,
+          agenticSteps: [
+            `Built ${splitIntent.durationMinutes}-min ${splitIntent.focus} plan tailored to ${gym.name}`
+          ],
+          extract,
+          plan
+        });
+      }
+
       const activeKey = userByokKey || (process.env.GEMINI_API_KEY?.trim() ?? "");
       const { extract, usedGemini } = await extractWorkoutFromCaptionOrText({
         apiKey: activeKey || null,
         text: body.textPrompt.trim(),
         sourcePlatform: body.sourcePlatform ?? "instagram_reel",
-        sourceUrl: body.sourceUrl ?? null
+        sourceUrl: body.sourceUrl ?? null,
+        allowGenericFallback: false
       });
       const liveTemplates = resolvedHevy
         ? await resolvedHevy.client.getAllExerciseTemplates().catch(() => null)
@@ -339,11 +371,12 @@ export async function POST(req: NextRequest) {
           descriptionOrCaption: ytMeta.shortDescription,
           creatorHandle: ytMeta.authorName,
           sourcePlatform: parsedUrl.platform,
-          sourceUrl: parsedUrl.normalizedUrl
+          sourceUrl: parsedUrl.normalizedUrl,
+          allowGenericFallback: false
         });
         traceSteps = [
           `Fetched live YouTube oEmbed & description ("${ytMeta.title.slice(0, 64)}")`,
-          `Compiled movement blueprint via Deterministic Biomechanics & Complex Parser ($0 fallback — add BYOK AI Studio key anytime for visual frame scan)`
+          `Compiled movement blueprint via Deterministic Biomechanics & Complex Parser`
         ];
       }
     } else {
@@ -353,7 +386,8 @@ export async function POST(req: NextRequest) {
         descriptionOrCaption: ytMeta.shortDescription,
         creatorHandle: ytMeta.authorName,
         sourcePlatform: parsedUrl.platform,
-        sourceUrl: parsedUrl.normalizedUrl
+        sourceUrl: parsedUrl.normalizedUrl,
+        allowGenericFallback: false
       });
       traceSteps = [
         `Fetched live YouTube oEmbed & description ("${ytMeta.title.slice(0, 64)}")`,
@@ -382,6 +416,9 @@ export async function POST(req: NextRequest) {
       plan
     });
   } catch (err) {
+    if (err instanceof NoWorkoutDetectedError) {
+      return NextResponse.json({ error: err.message, reasonCode: "NO_EXERCISES_DETECTED" }, { status: 422 });
+    }
     const message = err instanceof Error ? err.message : "Unexpected video extraction error.";
     return NextResponse.json({ error: message }, { status: 500 });
   }

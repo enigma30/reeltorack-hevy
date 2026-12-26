@@ -131,4 +131,39 @@ describe("@reeltorack/gemini-video URL parser, Interactions extractor & Sample W
     expect(reelFlow.movements[1]?.rawName).toBe("KB Around the World");
     expect(reelFlow.movements[1]?.primaryMuscle).toBe("abdominals");
   });
+
+  it("retains all 5 movements in multi-line Paste Text lists (including EZ Skullcrusher, Pushdowns, and timed Planks) and rejects non-workout titles", () => {
+    const fiveLine = extractWorkoutFromTextDeterministic({
+      title: "1. Incline DB Press 3x8-10",
+      descriptionOrCaption: [
+        "1. Incline DB Press 3x8-10",
+        "2. EZ Bar Skullcrusher 3x12",
+        "3. Katana Cable Tricep Extension 3x15",
+        "4. Barbell Deadlift -> Hang Clean -> Overhead Press 4x5",
+        "5. Plank 3x60s"
+      ].join("\n"),
+      sourcePlatform: "instagram_reel",
+      sourceUrl: null,
+      allowGenericFallback: false
+    });
+
+    expect(fiveLine.movements).toHaveLength(5);
+    expect(fiveLine.routineTitle).not.toMatch(/^1\./);
+    expect(fiveLine.movements[1]?.rawName).toBe("Skullcrusher (Barbell)");
+    expect(fiveLine.movements[1]?.specificHardwareTag).toBe("ez_curl_bar");
+    expect(fiveLine.movements[4]?.rawName).toBe("Plank");
+    expect(fiveLine.movements[4]?.exerciseType).toBe("duration");
+    expect(fiveLine.movements[4]?.durationSeconds).toBe(60);
+    expect(fiveLine.movements[4]?.repRange).toBeNull();
+
+    expect(() =>
+      extractWorkoutFromTextDeterministic({
+        title: "Me at the zoo",
+        descriptionOrCaption: "The first video on YouTube.",
+        sourcePlatform: "youtube",
+        sourceUrl: "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+        allowGenericFallback: false
+      })
+    ).toThrow(/No workout exercises detected/);
+  });
 });

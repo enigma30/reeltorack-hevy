@@ -44,19 +44,19 @@ Both the Web/PWA (`apps/web`) and native Android/iOS (`mobile-expo`) apps share 
    - **`Build Plan`:** Pick session duration (`30m` · `45m` · `60m`) and tap a 2-column geometric split card (`Push` · `Pull` · `Legs` · `Upper` · `Full Body` · `Core & Flow`) tailored automatically to the active gym's available stations.
 
 2. **Numbered Rack Sheet & `Save to Hevy` Sheet:**
-   - Displays an inline-editable Routine Title and numbered `01` / `02` Rack Sheet rows (`Title` + `Sets · Rep Range`, plus concise `Custom` or `Adapted` badges).
-   - Tapping a row expands lightweight inline controls (`Rename` custom move, toggle `Use Native` vs `Use Custom Move`, and view the concise timestamped coaching cue).
-   - Tapping **`Save to Hevy`** opens a minimal save sheet supporting **`New Routine`** (with Hevy Folder picker: `My Routines`, existing folders, or `+ Folder`), **`Add to Existing`** (appending while deduplicating & enforcing Hevy's `150-set` cap), and **`Replace`** (protecting `"All"` / `>= 25`-exercise mega-routines)—backed by pre-mutation snapshots for **1-Tap Undo** in the confirmation toast.
+   - Displays an inline-editable Routine Title (preserved across gym/slot recompiles) and numbered `01` / `02` Rack Sheet rows (`Title` + `Sets · Reps/Seconds · Weight`, plus concise `Custom` or `Adapted` badges), auto-scrolling into view on compile.
+   - Tapping a row expands compact inline controls (`−/+ Sets`, `−/+ Reps` or `Seconds`, `−/+ Weight`, `Rename` custom move with duplicate guard, toggle `Use Native` vs `Use Custom Move`, `Remove`, and timestamped coaching cue), plus a quiet `+ Add exercise` row above `Save to Hevy`.
+   - Active Rack Sheet drafts persist in `sessionStorage` across Hevy OAuth redirects so signing in immediately restores the user's draft and opens **`Save to Hevy`** (`New Routine` + Folder picker, `Add to Existing`, and `Replace` with `"All"` / `>= 25`-exercise protection and **1-Tap Undo**).
 
 ---
 
 ### Tab 2: **`Routines`**
 
-- Lists live connected Hevy routines (`GET /v1/routines` & `GET /v1/routine_folders`) with exercise/set counts, folder badges, inline **`Rename`** (`PUT /v1/routines/{id}` with Undo snapshot), `+ Add` shortcut when a compiled workout is open, and automatic `Protected` badges on `"All"` or `>= 25`-exercise routines.
+- Lists live connected Hevy routines (`GET /v1/routines` & `GET /v1/routine_folders`) with exercise/set counts, folder badges, `Open Hevy` shortcut, inline **`Rename`** (`PUT /v1/routines/{id}` with Undo snapshot), `+ Add` shortcut when a compiled workout is open, and automatic `Protected` badges on `"All"` or `>= 25`-exercise routines.
 
 ---
 
 ### Tab 3: **`Gym`**
 
-- Starts cleanly from a single deduplicated **`My Gym`** profile (with optional `+` quick-add for `Office Gym`, `Hotel Gym`, `Home Gym`, or any custom name, plus inline rename & delete).
-- Provides 1-tap `MAX DB` (`50`–`120`) and `CABLE STEP` (`5` / `10` / `15`) chips alongside a **2-column visual Equipment Grid** (`14` stations, tap to toggle available `✓` vs missing `✕`) that deterministically re-compiles workouts in `<10ms`.
+- Starts cleanly from a single deduplicated **`My Gym`** profile (with optional `+` quick-add for `Office Gym`, `Hotel Gym`, `Home Gym`, or any custom name, plus duplicate-safe inline rename & delete).
+- Provides unit-converting `MAX DB` (`35`–`120 lb` / `15`–`50 kg`) and `CABLE STEP` (`5`–`15 lb` / `2.5`–`7.5 kg`) chips alongside a **16-tile 2-column visual Equipment Grid** (`Dumbbells`, `Kettlebells`, and `14` stations, tap to toggle available `✓` vs missing `✕`) that deterministically re-compiles workouts in `<10ms`.

@@ -31,10 +31,16 @@ function isSpecificHardwareAvailable(tag: SpecificHardwareTag, gym: GymProfile):
   }
 }
 
+function movementRequiresBench(movement: ExtractedMovement): boolean {
+  const lower = `${movement.rawName} ${movement.canonicalAliases.join(" ")}`.toLowerCase();
+  return /\b(bench|incline|chest[-\s]?supported|skull\s*crusher|skullcrusher|pullover|chest\s*fly\s*\(dumbbell\))\b/.test(
+    lower
+  );
+}
+
 function exceedsGymDumbbellCeiling(movement: ExtractedMovement, gym: GymProfile): boolean {
   if (movement.requiredEquipmentCategory !== "dumbbell") return false;
   if (!movement.prescribedLoad) {
-    // Heavy bilateral lower-body / press patterns with low rep ranges (<=8) typically exceed 50-lb hotel DBs
     if (
       gym.increments.dumbbellMax <= 50 &&
       (movement.movementPattern === "knee_dominant" ||
@@ -62,26 +68,31 @@ export function adaptMovementForGym(
   movement: ExtractedMovement,
   gym: GymProfile
 ): GymAdaptationResult {
+  const hasBench = gym.specificHardware.adjustable_bench;
+  const needsBenchButMissing = !hasBench && movementRequiresBench(movement);
   const categoryOk =
     movement.requiredEquipmentCategory === "none" ||
     gym.availableCategories.includes(movement.requiredEquipmentCategory);
   const hardwareOk = isSpecificHardwareAvailable(movement.specificHardwareTag, gym);
   const dbOverCap = exceedsGymDumbbellCeiling(movement, gym);
 
-  if (categoryOk && hardwareOk && !dbOverCap) {
+  if (categoryOk && hardwareOk && !dbOverCap && !needsBenchButMissing) {
     return { adaptedMovement: movement, swapApplied: null };
   }
 
   const hasCable = gym.specificHardware.dual_adjustable_cable;
   const hasDb = gym.availableCategories.includes("dumbbell") && gym.increments.dumbbellMax > 0;
+  const hasKb = gym.availableCategories.includes("kettlebell");
   const hasBb = gym.specificHardware.barbell_olympic;
   const hasSmith = gym.specificHardware.smith_machine;
   const hasPullup = gym.specificHardware.pullup_bar;
+  const hasDip = gym.specificHardware.dip_bars;
   const isHotelLightDb = gym.increments.dumbbellMax > 0 && gym.increments.dumbbellMax <= 55;
 
   const cloneWith = (
     patch: Partial<ExtractedMovement>,
-    reason: string
+    reason: string,
+    fromTag: SpecificHardwareTag = movement.specificHardwareTag
   ): GymAdaptationResult => {
     const next: ExtractedMovement = {
       ...movement,
@@ -90,12 +101,228 @@ export function adaptMovementForGym(
     return {
       adaptedMovement: next,
       swapApplied: {
-        fromHardware: movement.specificHardwareTag,
+        fromHardware: fromTag,
         reason,
         swappedMovementName: next.rawName
       }
     };
   };
+
+  // 0. Bodyweight-only fallback when neither Barbells, Dumbbells, Kettlebells, nor Cables exist
+  if (!hasDb && !hasBb && !hasCable && !hasKb && movement.requiredEquipmentCategory !== "none") {
+    if (
+      movement.movementPattern === "horizontal_push" ||
+      movement.movementPattern === "vertical_push" ||
+      movement.movementPattern === "elbow_extension"
+    ) {
+      return cloneWith(
+        hasDip && movement.movementPattern !== "vertical_push"
+          ? {
+              rawName: "Chest Dip",
+              canonicalAliases: ["chest dip"],
+              exerciseType: "bodyweight_reps",
+              requiredEquipmentCategory: "none",
+              specificHardwareTag: "dip_bars",
+              prescribedLoad: null
+            }
+          : {
+              rawName: "Push Up",
+              canonicalAliases: ["push up"],
+              exerciseType: "bodyweight_reps",
+              requiredEquipmentCategory: "none",
+              specificHardwareTag: "bodyweight",
+              prescribedLoad: null,
+              repRange: { start: 12, end: 20 }
+            },
+        `No free weights or cables in ${gym.name}`
+      );
+    }
+    if (
+      movement.movementPattern === "vertical_pull" ||
+      movement.movementPattern === "horizontal_pull" ||
+      movement.movementPattern === "elbow_flexion"
+    ) {
+      if (hasPullup) {
+        return cloneWith(
+          {
+            rawName: movement.movementPattern === "elbow_flexion" ? "Chin Up" : "Pull Up",
+            canonicalAliases: [movement.movementPattern === "elbow_flexion" ? "chin up" : "pull up"],
+            exerciseType: "bodyweight_reps",
+            requiredEquipmentCategory: "none",
+            specificHardwareTag: "pullup_bar",
+            prescribedLoad: null
+          },
+          `No free weights or cables in ${gym.name}`
+        );
+      }
+      return cloneWith(
+        {
+          rawName: "Plank",
+          canonicalAliases: ["plank"],
+          exerciseType: "duration",
+          requiredEquipmentCategory: "none",
+          specificHardwareTag: "bodyweight",
+          repRange: null,
+          durationSeconds: 60,
+          prescribedLoad: null
+        },
+        `No pull station or weights in ${gym.name}`
+      );
+    }
+    if (
+      movement.movementPattern === "knee_dominant" ||
+      movement.movementPattern === "hip_dominant" ||
+      movement.movementPattern === "calf"
+    ) {
+      return cloneWith(
+        {
+          rawName: "Bulgarian Split Squat",
+          canonicalAliases: ["bulgarian split squat"],
+          exerciseType: "bodyweight_reps",
+          requiredEquipmentCategory: "none",
+          specificHardwareTag: "bodyweight",
+          prescribedLoad: null,
+          repRange: { start: 15, end: 20 }
+        },
+        `No weights or leg machines in ${gym.name}`
+      );
+    }
+    return cloneWith(
+      {
+        rawName: "Plank",
+        canonicalAliases: ["plank"],
+        exerciseType: "duration",
+        requiredEquipmentCategory: "none",
+        specificHardwareTag: "bodyweight",
+        repRange: null,
+        durationSeconds: 60,
+        prescribedLoad: null
+      },
+      `No equipment enabled in ${gym.name}`
+    );
+  }
+
+  // 0b. Missing Kettlebell
+  if (movement.specificHardwareTag === "kettlebell" && !hasKb) {
+    if (/around the world/i.test(movement.rawName) && hasDb) {
+      return cloneWith(
+        {
+          rawName: "DB Around the World",
+          canonicalAliases: ["db around the world"],
+          requiredEquipmentCategory: "dumbbell",
+          specificHardwareTag: "dumbbell"
+        },
+        `No Kettlebells in ${gym.name}`,
+        "kettlebell"
+      );
+    }
+    if (hasDb) {
+      return cloneWith(
+        {
+          rawName: "Romanian Deadlift (Dumbbell)",
+          canonicalAliases: ["romanian deadlift (dumbbell)"],
+          requiredEquipmentCategory: "dumbbell",
+          specificHardwareTag: "dumbbell"
+        },
+        `No Kettlebells in ${gym.name}`,
+        "kettlebell"
+      );
+    }
+  }
+
+  // 0c. Missing Adjustable Bench (swap incline/bench-supported movements to standing/floor/cable equivalents)
+  if (needsBenchButMissing) {
+    if (movement.movementPattern === "horizontal_push") {
+      if (hasCable) {
+        return cloneWith(
+          {
+            rawName: "Chest Fly (Cable)",
+            canonicalAliases: ["chest fly (cable)"],
+            requiredEquipmentCategory: "machine",
+            specificHardwareTag: "dual_adjustable_cable"
+          },
+          `No Bench enabled in ${gym.name}`,
+          "adjustable_bench"
+        );
+      }
+      return cloneWith(
+        {
+          rawName: "Push Up",
+          canonicalAliases: ["push up"],
+          exerciseType: "bodyweight_reps",
+          requiredEquipmentCategory: "none",
+          specificHardwareTag: "bodyweight",
+          prescribedLoad: null,
+          repRange: { start: 12, end: 20 }
+        },
+        `No Bench enabled in ${gym.name}`,
+        "adjustable_bench"
+      );
+    }
+    if (movement.movementPattern === "horizontal_pull") {
+      if (hasCable) {
+        return cloneWith(
+          {
+            rawName: "Seated Cable Row - Bar Grip",
+            canonicalAliases: ["seated cable row - bar grip"],
+            requiredEquipmentCategory: "machine",
+            specificHardwareTag: "dual_adjustable_cable"
+          },
+          `No Bench enabled in ${gym.name}`,
+          "adjustable_bench"
+        );
+      }
+      if (hasBb) {
+        return cloneWith(
+          {
+            rawName: "Bent Over Row (Barbell)",
+            canonicalAliases: ["bent over row (barbell)"],
+            requiredEquipmentCategory: "barbell",
+            specificHardwareTag: "barbell_olympic"
+          },
+          `No Bench enabled in ${gym.name}`,
+          "adjustable_bench"
+        );
+      }
+      return cloneWith(
+        {
+          rawName: "Dumbbell Row",
+          canonicalAliases: ["dumbbell row"],
+          requiredEquipmentCategory: "dumbbell",
+          specificHardwareTag: "dumbbell",
+          coachingCue: "Staggered hinge stance, brace non-working forearm on thigh."
+        },
+        `No Bench enabled in ${gym.name}`,
+        "adjustable_bench"
+      );
+    }
+    if (movement.movementPattern === "elbow_flexion") {
+      return cloneWith(
+        {
+          rawName: hasCable ? "Bicep Curl (Cable)" : "Bicep Curl (Dumbbell)",
+          canonicalAliases: [hasCable ? "bicep curl (cable)" : "bicep curl (dumbbell)"],
+          requiredEquipmentCategory: hasCable ? "machine" : "dumbbell",
+          specificHardwareTag: hasCable ? "dual_adjustable_cable" : "dumbbell"
+        },
+        `No Bench enabled in ${gym.name}`,
+        "adjustable_bench"
+      );
+    }
+    if (movement.movementPattern === "elbow_extension") {
+      return cloneWith(
+        {
+          rawName: hasCable ? "Overhead Triceps Extension (Cable)" : "Triceps Extension (Dumbbell)",
+          canonicalAliases: [
+            hasCable ? "overhead triceps extension (cable)" : "triceps extension (dumbbell)"
+          ],
+          requiredEquipmentCategory: hasCable ? "machine" : "dumbbell",
+          specificHardwareTag: hasCable ? "dual_adjustable_cable" : "dumbbell"
+        },
+        `No Bench enabled in ${gym.name}`,
+        "adjustable_bench"
+      );
+    }
+  }
 
   // 1. Missing EZ-Curl Bar
   if (movement.specificHardwareTag === "ez_curl_bar") {
@@ -113,13 +340,20 @@ export function adaptMovementForGym(
         );
       }
       return cloneWith(
-        {
-          rawName: "Skullcrusher (Dumbbell)",
-          canonicalAliases: ["Neutral-Grip DB Skullcrusher"],
-          requiredEquipmentCategory: "dumbbell",
-          specificHardwareTag: "dumbbell",
-          coachingCue: `${movement.coachingCue} [Adapted: Neutral DB grip matches EZ-bar wrist angle]`.trim()
-        },
+        hasBench && hasDb
+          ? {
+              rawName: "Skullcrusher (Dumbbell)",
+              canonicalAliases: ["Neutral-Grip DB Skullcrusher"],
+              requiredEquipmentCategory: "dumbbell",
+              specificHardwareTag: "dumbbell",
+              coachingCue: `${movement.coachingCue} [Adapted: Neutral DB grip matches EZ-bar wrist angle]`.trim()
+            }
+          : {
+              rawName: "Triceps Extension (Dumbbell)",
+              canonicalAliases: ["triceps extension (dumbbell)"],
+              requiredEquipmentCategory: "dumbbell",
+              specificHardwareTag: "dumbbell"
+            },
         `No EZ-Curl Bar in ${gym.name}`
       );
     }
@@ -191,18 +425,24 @@ export function adaptMovementForGym(
     }
   }
 
-  // 3. Missing Dual Adjustable Cable (e.g. Garage Rack)
+  // 3. Missing Dual Adjustable Cable
   if (movement.specificHardwareTag === "dual_adjustable_cable" && !hasCable) {
     if (movement.movementPattern === "elbow_flexion") {
-      // Bayesian Cable Curl -> Incline 45° Dumbbell Curl (lengthened shoulder-extension match!)
       return cloneWith(
-        {
-          rawName: "Incline Curl (Dumbbell)",
-          canonicalAliases: ["Incline 45-Degree Dumbbell Curl"],
-          requiredEquipmentCategory: "dumbbell",
-          specificHardwareTag: "dumbbell",
-          coachingCue: "Set bench to 45-60 deg to replicate Bayesian cable stretched-biceps tension."
-        },
+        hasBench
+          ? {
+              rawName: "Incline Curl (Dumbbell)",
+              canonicalAliases: ["Incline 45-Degree Dumbbell Curl"],
+              requiredEquipmentCategory: "dumbbell",
+              specificHardwareTag: "dumbbell",
+              coachingCue: "Set bench to 45-60 deg to replicate Bayesian cable stretched-biceps tension."
+            }
+          : {
+              rawName: "Bicep Curl (Dumbbell)",
+              canonicalAliases: ["bicep curl (dumbbell)"],
+              requiredEquipmentCategory: "dumbbell",
+              specificHardwareTag: "dumbbell"
+            },
         `No Cable Station in ${gym.name}`
       );
     }
@@ -220,13 +460,22 @@ export function adaptMovementForGym(
     }
     if (movement.movementPattern === "horizontal_push") {
       return cloneWith(
-        {
-          rawName: "Chest Fly (Dumbbell)",
-          canonicalAliases: ["Deep-Stretch Dumbbell Fly"],
-          requiredEquipmentCategory: "dumbbell",
-          specificHardwareTag: "dumbbell",
-          coachingCue: "Pause 2s in bottom pec stretch; stop 15 deg shy of top lockout to keep constant tension."
-        },
+        hasBench
+          ? {
+              rawName: "Chest Fly (Dumbbell)",
+              canonicalAliases: ["Deep-Stretch Dumbbell Fly"],
+              requiredEquipmentCategory: "dumbbell",
+              specificHardwareTag: "dumbbell",
+              coachingCue: "Pause 2s in bottom pec stretch; stop 15 deg shy of top lockout to keep constant tension."
+            }
+          : {
+              rawName: "Push Up",
+              canonicalAliases: ["push up"],
+              exerciseType: "bodyweight_reps",
+              requiredEquipmentCategory: "none",
+              specificHardwareTag: "bodyweight",
+              prescribedLoad: null
+            },
         `No Cable Station in ${gym.name}`
       );
     }
@@ -282,12 +531,21 @@ export function adaptMovementForGym(
             requiredEquipmentCategory: "machine",
             specificHardwareTag: "dual_adjustable_cable"
           }
-        : {
-            rawName: "Chest Fly (Dumbbell)",
-            canonicalAliases: ["Flat Dumbbell Chest Fly"],
-            requiredEquipmentCategory: "dumbbell",
-            specificHardwareTag: "dumbbell"
-          },
+        : hasBench
+          ? {
+              rawName: "Chest Fly (Dumbbell)",
+              canonicalAliases: ["Flat Dumbbell Chest Fly"],
+              requiredEquipmentCategory: "dumbbell",
+              specificHardwareTag: "dumbbell"
+            }
+          : {
+              rawName: "Push Up",
+              canonicalAliases: ["push up"],
+              exerciseType: "bodyweight_reps",
+              requiredEquipmentCategory: "none",
+              specificHardwareTag: "bodyweight",
+              prescribedLoad: null
+            },
       `No Pec Deck Machine in ${gym.name}`
     );
   }
@@ -308,12 +566,19 @@ export function adaptMovementForGym(
     }
     if (hasDb) {
       return cloneWith(
-        {
-          rawName: "Pullover (Dumbbell)",
-          canonicalAliases: ["Bench Dumbbell Lat Pullover"],
-          requiredEquipmentCategory: "dumbbell",
-          specificHardwareTag: "dumbbell"
-        },
+        hasBench
+          ? {
+              rawName: "Pullover (Dumbbell)",
+              canonicalAliases: ["Bench Dumbbell Lat Pullover"],
+              requiredEquipmentCategory: "dumbbell",
+              specificHardwareTag: "dumbbell"
+            }
+          : {
+              rawName: "Dumbbell Row",
+              canonicalAliases: ["dumbbell row"],
+              requiredEquipmentCategory: "dumbbell",
+              specificHardwareTag: "dumbbell"
+            },
         `No Lat Pulldown or Pull-up Bar in ${gym.name}`
       );
     }
@@ -333,12 +598,19 @@ export function adaptMovementForGym(
     }
     if (hasDb) {
       return cloneWith(
-        {
-          rawName: "Chest Supported Incline Row (Dumbbell)",
-          canonicalAliases: ["Incline Bench Supported DB Row"],
-          requiredEquipmentCategory: "dumbbell",
-          specificHardwareTag: "dumbbell"
-        },
+        hasBench
+          ? {
+              rawName: "Chest Supported Incline Row (Dumbbell)",
+              canonicalAliases: ["Incline Bench Supported DB Row"],
+              requiredEquipmentCategory: "dumbbell",
+              specificHardwareTag: "dumbbell"
+            }
+          : {
+              rawName: "Dumbbell Row",
+              canonicalAliases: ["dumbbell row"],
+              requiredEquipmentCategory: "dumbbell",
+              specificHardwareTag: "dumbbell"
+            },
         `No Seated Cable Row in ${gym.name}`
       );
     }
@@ -387,15 +659,18 @@ export function adaptMovementForGym(
     if (movement.movementPattern === "horizontal_push") {
       return cloneWith(
         {
-          rawName: hasDb ? "Bench Press (Dumbbell)" : "Push Up",
-          canonicalAliases: hasDb ? ["1.5-Rep Pause Dumbbell Press"] : ["Deficit Push Up"],
-          exerciseType: hasDb ? "weight_reps" : "bodyweight_reps",
-          requiredEquipmentCategory: fallbackCat,
-          specificHardwareTag: hasDb ? "dumbbell" : "bodyweight",
+          rawName: hasDb && hasBench ? "Bench Press (Dumbbell)" : "Push Up",
+          canonicalAliases: hasDb && hasBench ? ["1.5-Rep Pause Dumbbell Press"] : ["Deficit Push Up"],
+          exerciseType: hasDb && hasBench ? "weight_reps" : "bodyweight_reps",
+          requiredEquipmentCategory: hasDb && hasBench ? fallbackCat : "none",
+          specificHardwareTag: hasDb && hasBench ? "dumbbell" : "bodyweight",
           repRange: isHotelLightDb ? { start: 10, end: 15 } : movement.repRange,
-          prescribedLoad: dbOverCap
-            ? { value: gym.increments.dumbbellMax, unit: gym.unitSystem }
-            : movement.prescribedLoad,
+          prescribedLoad:
+            hasDb && hasBench && dbOverCap
+              ? { value: gym.increments.dumbbellMax, unit: gym.unitSystem }
+              : hasDb && hasBench
+                ? movement.prescribedLoad
+                : null,
           coachingCue: isHotelLightDb
             ? "2s bottom pec pause to maximize stimulus within 50-lb hotel dumbbell limit."
             : movement.coachingCue
@@ -408,8 +683,9 @@ export function adaptMovementForGym(
     if (movement.movementPattern === "vertical_push") {
       return cloneWith(
         {
-          rawName: "Shoulder Press (Dumbbell)",
-          canonicalAliases: ["Seated Dumbbell Overhead Press"],
+          rawName: hasDb ? "Shoulder Press (Dumbbell)" : "Push Up",
+          canonicalAliases: [hasDb ? "Seated Dumbbell Overhead Press" : "push up"],
+          exerciseType: hasDb ? "weight_reps" : "bodyweight_reps",
           requiredEquipmentCategory: fallbackCat,
           specificHardwareTag: hasDb ? "dumbbell" : "bodyweight"
         },
@@ -419,7 +695,7 @@ export function adaptMovementForGym(
     if (movement.movementPattern === "horizontal_pull") {
       return cloneWith(
         {
-          rawName: "Chest Supported Incline Row (Dumbbell)",
+          rawName: hasBench ? "Chest Supported Incline Row (Dumbbell)" : "Dumbbell Row",
           canonicalAliases: ["Dumbbell Row"],
           requiredEquipmentCategory: fallbackCat,
           specificHardwareTag: hasDb ? "dumbbell" : "bodyweight"

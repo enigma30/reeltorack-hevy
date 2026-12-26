@@ -225,4 +225,67 @@ describe("@reeltorack/compiler Native-First Matcher & Gym-Swap Compiler", () => 
     expect(plan.slots[1]?.finalDisplayName).toBe("My Short Katana Ext");
     expect(plan.hevyCustomExercisePayloads[0]?.exercise.title).toBe("My Short Katana Ext");
   });
+
+  it("enforces disabled Bench, Dumbbells, and Kettlebells in Build Plan without wrong-split leaks or duplicate rows", () => {
+    const base = getGymPresetById("commercial-full");
+    const bodyweightOnlyGym = {
+      ...base,
+      id: "hotel-room-bw",
+      name: "Hotel Room",
+      availableCategories: ["none"] as const,
+      specificHardware: {
+        barbell_olympic: false,
+        ez_curl_bar: false,
+        trap_bar: false,
+        smith_machine: false,
+        dual_adjustable_cable: false,
+        lat_pulldown_station: false,
+        seated_row_cable: false,
+        leg_press: false,
+        hack_or_pendulum_squat: false,
+        leg_extension_curl: false,
+        pec_deck_fly: false,
+        pullup_bar: false,
+        dip_bars: false,
+        adjustable_bench: false
+      },
+      increments: { ...base.increments, dumbbellMax: 0 }
+    };
+
+    // 1. Push with Bench + all weights OFF -> never prescribes Incline Bench Press, never duplicates rows
+    const pushExtract = generateGymTailoredWorkoutPlan({
+      gym: { ...bodyweightOnlyGym, availableCategories: [...bodyweightOnlyGym.availableCategories] },
+      focus: "push",
+      durationMinutes: 60
+    });
+    const pushPlan = compileWorkoutToHevyPlan(pushExtract, {
+      ...bodyweightOnlyGym,
+      availableCategories: [...bodyweightOnlyGym.availableCategories]
+    });
+    const pushNames = pushPlan.slots.map((s) => s.finalDisplayName);
+    expect(pushNames.some((n) => /bench|incline/i.test(n))).toBe(false);
+    expect(new Set(pushNames).size).toBe(pushNames.length);
+
+    // 2. Legs (60m) -> never leaks upper-body Dumbbell Row / Seated Cable Row
+    const legsExtract = generateGymTailoredWorkoutPlan({
+      gym: base,
+      focus: "lower",
+      durationMinutes: 60
+    });
+    expect(legsExtract.movements).toHaveLength(5);
+    expect(legsExtract.movements.some((m) => /\brow\b/i.test(m.rawName))).toBe(false);
+
+    // 3. Core & Flow without Kettlebells -> includes real core work and never prescribes KB Around the World
+    const noKbGym = {
+      ...base,
+      availableCategories: base.availableCategories.filter((c) => c !== "kettlebell")
+    };
+    const coreExtract = generateGymTailoredWorkoutPlan({
+      gym: noKbGym,
+      focus: "conditioning",
+      durationMinutes: 30
+    });
+    expect(coreExtract.movements.some((m) => m.primaryMuscle === "abdominals")).toBe(true);
+    expect(coreExtract.movements.some((m) => /^KB /i.test(m.rawName))).toBe(false);
+  });
 });

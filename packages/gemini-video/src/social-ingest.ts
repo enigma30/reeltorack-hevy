@@ -29,14 +29,15 @@ function extractMetaContent(html: string, prop: string): string | null {
 /**
  * Best-effort 3.5s public OpenGraph metadata probe for Instagram Reels & TikTok URLs.
  * Because Meta/TikTok frequently login-wall Cloud Run datacenter IPs, we never hang or fail:
- * we extract any publicly visible caption/title hints and hand off cleanly to the zero-fail
- * Clip Drop / Mobile Share Sheet uploader.
+ * we extract any publicly visible caption/title hints and hand off cleanly to the
+ * Video File / Paste Caption rescue options.
  */
 export async function probePublicSocialUrl(
   platform: "instagram_reel" | "tiktok",
   normalizedUrl: string,
   fetchImpl: typeof fetch = fetch
 ): Promise<SocialUrlProbeResult> {
+  const label = platform === "instagram_reel" ? "Instagram" : "TikTok";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3500);
   try {
@@ -54,7 +55,7 @@ export async function probePublicSocialUrl(
         normalizedUrl,
         titleHint: null,
         captionHint: null,
-        reason: `${platform === "instagram_reel" ? "Instagram" : "TikTok"} blocked direct datacenter video access (${res.status}). Drop or pick the saved clip (takes 3s) for full visual Gemini 4 extraction.`
+        reason: `${label} requires login for cloud video links — paste the Reel caption below or pick the saved .mp4 file.`
       };
     }
     const html = (await res.text()).slice(0, 65_000);
@@ -67,8 +68,9 @@ export async function probePublicSocialUrl(
       normalizedUrl,
       titleHint: ogTitle,
       captionHint: ogDesc,
-      reason:
-        "Direct social stream requires login from cloud servers — drop the saved Reel/TikTok video clip below (caption hints pre-loaded!)."
+      reason: ogDesc
+        ? `${label} requires login for direct video — review the pre-filled caption below or pick the saved .mp4 file.`
+        : `${label} requires login for direct video — paste the Reel caption below or pick the saved .mp4 file.`
     };
   } catch {
     return {
@@ -77,8 +79,7 @@ export async function probePublicSocialUrl(
       normalizedUrl,
       titleHint: null,
       captionHint: null,
-      reason:
-        "Direct social URL timed out — drop or select the saved video clip from your device for instant Gemini 4 analysis."
+      reason: `${label} link timed out — paste the Reel caption below or pick the saved .mp4 file.`
     };
   } finally {
     clearTimeout(timer);

@@ -194,4 +194,33 @@ describe("@reeltorack/web API Route Integration Suite", () => {
       "https://reeltorack-hevy.run.app/?sharedUrl=https%3A%2F%2Fyoutu.be%2Fabc123XYZ"
     );
   });
+
+  it("POST /api/video/extract routes vague split prompts ('chest workout') to tailored plan and rejects non-workout text (422)", async () => {
+    const splitReq = new NextRequest("http://localhost:3000/api/video/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        textPrompt: "chest workout",
+        gymProfile: getGymPresetById("hotel-50lb-10stack")
+      })
+    });
+    const splitRes = await videoExtractPost(splitReq);
+    expect(splitRes.status).toBe(200);
+    const splitJson = (await splitRes.json()) as {
+      plan: { slots: Array<{ finalDisplayName: string }> };
+    };
+    expect(splitJson.plan.slots.length).toBeGreaterThanOrEqual(3);
+    expect(splitJson.plan.slots[0]?.finalDisplayName.toLowerCase()).not.toBe("chest workout");
+
+    const junkReq = new NextRequest("http://localhost:3000/api/video/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        textPrompt: "me at the zoo watching elephants",
+        gymProfile: getGymPresetById("commercial-full")
+      })
+    });
+    const junkRes = await videoExtractPost(junkReq);
+    expect(junkRes.status).toBe(422);
+  });
 });
