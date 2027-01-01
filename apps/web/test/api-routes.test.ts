@@ -515,4 +515,27 @@ describe("@reeltorack/web API Route Integration Suite", () => {
     const json = (await res.json()) as { ok: boolean };
     expect(json.ok).toBe(true);
   });
+
+  it("POST /api/hevy/routines/sync returns 401 HEVY_AUTH_EXPIRED when requireLiveAuth is set without valid tokens", async () => {
+    const prevDevKey = process.env.HEVY_DEV_API_KEY;
+    delete process.env.HEVY_DEV_API_KEY;
+    try {
+      const req = new NextRequest("http://localhost:3000/api/hevy/routines/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          extract: PUBLIC_YOUTUBE_SAMPLES[0]!.extract,
+          gymProfile: getGymPresetById("commercial-full"),
+          requireLiveAuth: true
+        })
+      });
+      const res = await routineSyncPost(req);
+      expect(res.status).toBe(401);
+      const json = (await res.json()) as { ok: boolean; reasonCode: string };
+      expect(json.ok).toBe(false);
+      expect(json.reasonCode).toBe("HEVY_AUTH_EXPIRED");
+    } finally {
+      if (prevDevKey !== undefined) process.env.HEVY_DEV_API_KEY = prevDevKey;
+    }
+  });
 });

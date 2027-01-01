@@ -1,0 +1,284 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildOfflineWorkoutFallback,
+  buildPresetGymForUnit,
+  buildSavePreflightSummary,
+  formatGymStationsChip,
+  formatPlainAiSourceLabel,
+  getImportStageLabel,
+  inferDefaultUnitSystemFromLocale,
+  mapErrorToRecoveryAction,
+  repairAiKeyModeOnBoot,
+  resolveSetupChecklist,
+  shouldRestorePersistedDraft,
+  summarizeGymAdaptations
+} from "../src/index.js";
+import * as mobileCuj from "../../../mobile-expo/cujState.js";
+
+describe("v1.3 CUJ & state-honesty helpers (T-043 .. T-057)", () => {
+  it("T-043 & T-044: restores unsaved drafts on OAuth return or within 30m, but drops saved or stale drafts", () => {
+    const now = 1_700_000_000_000;
+    const base = { extract: { movements: [] }, plan: { slots: [] } };
+
+    // Saved drafts never auto-restore on cold boot or OAuth
+    expect(
+      shouldRestorePersistedDraft({
+        draft: { ...base, updatedAtMs: now - 10_000, savedAtIso: "2027-01-01T00:00:00Z" },
+        isReturningFromOAuth: true,
+        nowMs: now
+      })
+    ).toBe(false);
+
+    // Returning from OAuth restores even if user took >30m in browser
+    expect(
+      shouldRestorePersistedDraft({
+        draft: { ...base, updatedAtMs: now - 45 * 60_000 },
+        isReturningFromOAuth: true,
+        nowMs: now
+      })
+    ).toBe(true);
+
+    // Cold launch restores fresh unsaved draft (<30m), drops stale (>30m) or legacy timestamp-less draft
+    expect(
+      shouldRestorePersistedDraft({
+        draft: { ...base, updatedAtMs: now - 10 * 60_000 },
+        isReturningFromOAuth: false,
+        nowMs: now
+      })
+    ).toBe(true);
+    expect(
+      shouldRestorePersistedDraft({
+        draft: { ...base, updatedAtMs: now - 35 * 60_000 },
+        isReturningFromOAuth: false,
+        nowMs: now
+      })
+    ).toBe(false);
+    expect(
+      shouldRestorePersistedDraft({
+        draft: { ...base, updatedAtMs: null },
+        isReturningFromOAuth: false,
+        nowMs: now
+      })
+    ).toBe(false);
+
+    // Mobile parity check
+    expect(
+      mobileCuj.shouldRestorePersistedDraft({
+        draft: { ...base, updatedAtMs: now - 35 * 60_000 },
+        isReturningFromOAuth: false,
+        nowMs: now
+      })
+    ).toBe(false);
+  });
+
+  it("T-046: cycles staged import progress messages safely within bounds", () => {
+    expect(getImportStageLabel("video", 0)).toBe("Reading video…");
+    expect(getImportStageLabel("video", 1)).toBe("Matching Hevy exercises…");
+    expect(getImportStageLabel("video", 2)).toBe("Adapting to your gym…");
+    expect(getImportStageLabel("video", 9)).toBe("Adapting to your gym…");
+    expect(mobileCuj.getImportStageLabel("scan", 1)).toBe("Checking racks, benches & cables…");
+  });
+
+  it("T-048 & T-049: summarizes gym adaptations cleanly and formats plain-language station chips", () => {
+    const hotel = buildPresetGymForUnit("hotel", "lb");
+    const offline = buildOfflineWorkoutFallback({
+      sampleId: "sample-yt-bb-complex",
+      gym: hotel
+    });
+    const summary = summarizeGymAdaptations(offline.plan);
+    expect(summary.changeCount).toBe(3);
+    expect(summary.headline).toBe("Adapted for Hotel Gym · 3 changes");
+    expect(summary.changes[0]).toMatchObject({
+      slotNumber: "01",
+      fromName: "BB DL → H.Clean → OHP",
+      toName: "DB RDL → H.Clean → OHP"
+    });
+
+    expect(formatGymStationsChip("Hotel Gym", 4, 16)).toBe("Hotel Gym · 4 of 16 stations");
+    expect(formatGymStationsChip("Commercial Gym", 16, 16)).toBe(
+      "Commercial Gym · 16 of 16 stations"
+    );
+    expect(formatGymStationsChip("Hotel Gym", 4)).not.toContain("off");
+  });
+
+  it("T-050 & T-051: self-repairs empty 'mine' key mode and resolves 6-state Setup & Guide ticks", () => {
+    expect(repairAiKeyModeOnBoot("mine", "")).toEqual({
+      mode: "free_pool",
+      repairedFromEmptyMine: true
+    });
+    expect(repairAiKeyModeOnBoot("mine", "AIzaSyTest123")).toEqual({
+      mode: "mine",
+      repairedFromEmptyMine: false
+    });
+    expect(repairAiKeyModeOnBoot("off", "")).toEqual({
+      mode: "off",
+      repairedFromEmptyMine: false
+    });
+
+    // 1. Brand-new web tab (free pool active, nothing confirmed yet) -> 1 of 4
+    expect(
+      resolveSetupChecklist({
+        isConnected: false,
+        gymConfirmedAt: null,
+        keyMode: "free_pool",
+        hasPersonalKey: false,
+        serverGeminiConfigured: true,
+        freePoolCooldown: false,
+        isStandalonePwa: false
+      })
+    ).toMatchObject({
+      step1Connected: false,
+      step2GymConfirmed: false,
+      step3AiReady: true,
+      step4ShareReady: false,
+      completedCount: 1,
+      progressLabel: "1 of 4 done"
+    });
+
+    // 2. Full 16/16 Commercial Gym explicitly confirmed -> Step 2 is ✓!
+    expect(
+      resolveSetupChecklist({
+        isConnected: false,
+        gymConfirmedAt: "2027-01-01T01:00:00Z",
+        keyMode: "free_pool",
+        hasPersonalKey: false,
+        serverGeminiConfigured: true
+      }).step2GymConfirmed
+    ).toBe(true);
+
+    // 3. Invalid personal key -> Step 3 is unchecked
+    expect(
+      resolveSetupChecklist({
+        isConnected: true,
+        gymConfirmedAt: "2027-01-01T01:00:00Z",
+        keyMode: "mine",
+        hasPersonalKey: true,
+        keyCheckStatus: "invalid"
+      }).step3AiReady
+    ).toBe(false);
+
+    // 4. All 4 steps complete on installed PWA or native app -> 4 of 4 done
+    expect(
+      resolveSetupChecklist({
+        isConnected: true,
+        gymConfirmedAt: "2027-01-01T01:00:00Z",
+        keyMode: "mine",
+        hasPersonalKey: true,
+        keyCheckStatus: "ok",
+        isStandalonePwa: true
+      })
+    ).toMatchObject({
+      completedCount: 4,
+      progressLabel: "4 of 4 done"
+    });
+  });
+
+  it("T-053: computes cap-aware pre-flight summaries for 7/7 custom slots, 4/4 routines, and 150-set append", () => {
+    // 7/7 custom cap overflow (6 used, 2 new -> 1 created, 1 fallback)
+    const customOverflow = buildSavePreflightSummary({
+      title: "BB Complex + Strength",
+      moveCount: 3,
+      setCount: 10,
+      newCustomCount: 2,
+      existingCustomCount: 6,
+      syncMode: "create",
+      existingRoutineCount: 2
+    });
+    expect(customOverflow.customLine).toContain("Creates 1 custom exercise (6/7 used → 1 uses closest Hevy exercise)");
+    expect(customOverflow.exceedsSetCap).toBe(false);
+
+    // 4/4 Free routine warning
+    const routineCap = buildSavePreflightSummary({
+      title: "Hotel Push",
+      moveCount: 4,
+      setCount: 12,
+      newCustomCount: 0,
+      existingCustomCount: 2,
+      syncMode: "create",
+      existingRoutineCount: 4
+    });
+    expect(routineCap.capWarningLine).toContain("Free limit is 4");
+
+    // 150-set append overflow
+    const setCapOverflow = buildSavePreflightSummary({
+      title: "Legs",
+      moveCount: 5,
+      setCount: 25,
+      newCustomCount: 0,
+      existingCustomCount: 0,
+      syncMode: "append",
+      existingRoutineCount: 3,
+      targetRoutine: { title: "Upper A", exerciseCount: 12, totalSets: 132 }
+    });
+    expect(setCapOverflow.exceedsSetCap).toBe(true);
+    expect(setCapOverflow.capWarningLine).toContain("157/150 sets");
+
+    // Duplicate save guard
+    const dup = buildSavePreflightSummary({
+      title: "Legs",
+      moveCount: 3,
+      setCount: 9,
+      newCustomCount: 0,
+      existingCustomCount: 0,
+      syncMode: "create",
+      existingRoutineCount: 1,
+      alreadySaved: true
+    });
+    expect(dup.duplicateWarningLine).toContain("Already saved to Hevy");
+  });
+
+  it("T-054: maps auth expiry, quota cooldown, offline, and 5xx errors to actionable recovery controls", () => {
+    expect(
+      mapErrorToRecoveryAction({
+        status: 401,
+        reasonCode: "HEVY_AUTH_EXPIRED"
+      })
+    ).toMatchObject({
+      action: "reconnect_hevy",
+      actionLabel: "Reconnect Hevy"
+    });
+
+    expect(
+      mapErrorToRecoveryAction({
+        status: 429,
+        reasonCode: "FREE_POOL_COOLDOWN",
+        allowPasteTextFallback: true
+      })
+    ).toMatchObject({
+      action: "open_ai_settings",
+      actionLabel: "Use my key",
+      secondaryAction: "paste_text",
+      secondaryActionLabel: "Paste text"
+    });
+
+    expect(
+      mapErrorToRecoveryAction({
+        isOffline: true,
+        canRetry: true
+      })
+    ).toMatchObject({
+      action: "retry",
+      actionLabel: "Retry"
+    });
+
+    expect(
+      mapErrorToRecoveryAction({
+        status: 503,
+        canRetry: true
+      })
+    ).toMatchObject({
+      action: "retry",
+      actionLabel: "Retry"
+    });
+  });
+
+  it("T-056 & T-057: uses plain-language provenance copy and infers metric/imperial units from locale", () => {
+    expect(formatPlainAiSourceLabel("free_pool")).toBe("AI · shared");
+    expect(formatPlainAiSourceLabel("user_key")).toBe("AI · your key");
+    expect(inferDefaultUnitSystemFromLocale("en-US")).toBe("lb");
+    expect(inferDefaultUnitSystemFromLocale("en-GB")).toBe("kg");
+    expect(inferDefaultUnitSystemFromLocale("de-DE")).toBe("kg");
+    expect(inferDefaultUnitSystemFromLocale("en-IN")).toBe("kg");
+    expect(mobileCuj.inferDefaultUnitSystemFromLocale("fr-FR")).toBe("kg");
+  });
+});

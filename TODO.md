@@ -159,7 +159,57 @@
 
 ---
 
-## Phase 8 — Future Iterations (v2 Backlog)
+## Phase 8 — v1.3 State Honesty, First-Run Gym Value, Setup Accuracy & Save Safety (`T-043`..`T-057`)
+
+- [x] **`T-043` Post-Save `✓ Saved to Hevy` State, Duplicate-Save Guard (`Save again as copy…`) & `Start new import`**
+  - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`, `apps/web/src/app/globals.css`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`cuj-state.test.ts`) + live Web/iOS/Android verification
+- [x] **`T-044` Scoped Mobile Draft Restoration (OAuth Return or `< 30 min` Unsaved Only)**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `mobile-expo/App.tsx`, `apps/web/src/components/ReelToRackStudio.tsx`
+  - **Verified:** `pnpm test` (`shouldRestorePersistedDraft`)
+- [x] **`T-045` Web & Mobile Request `Cancel` + `95s` Timeout Fallback**
+  - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm build:web` + simulator verification
+- [x] **`T-046` Staged Multimodal Progress Messages (`Reading video…` → `Matching Hevy exercises…` → `Adapting to your gym…`)**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`getImportStageLabel`)
+- [x] **`T-047` One-Tap First-Import Gym Preset Strip (`Commercial · Hotel · Home · Office` + `lb`/`kg`)**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` + live Web/iOS/Android verification
+- [x] **`T-048` Expandable Gym Adaptation Summary Row (`⇄ Adapted for Hotel Gym · 3 changes ▾`)**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`summarizeGymAdaptations`)
+- [x] **`T-049` Plain-Language Active Gym Station Chip (`Hotel Gym · 4 of 16 stations`)**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`formatGymStationsChip`)
+- [x] **`T-050` Accurate 4-Step `Setup & Guide` Checkmarks (`resolveSetupChecklist`)**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (6-state matrix)
+- [x] **`T-051` Boot Self-Repair for Empty `My key` Mode (`repairAiKeyModeOnBoot`)**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test`
+- [x] **`T-052` Settings & Guide Polish (`Settings` Unified Header, `X of 4 done`, `44px` Targets, Non-Closing `Replay tips`)**
+  - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`, `apps/web/src/app/globals.css`, `mobile-expo/App.tsx`
+  - **Verified:** Live Web/iOS/Android inspection
+- [x] **`T-053` Cap-Aware Pre-Flight Save Summary (`7/7` Custom Overflow, `4/4` Free Routine Cap & `150`-Set Guard)**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`buildSavePreflightSummary`)
+- [x] **`T-054` Actionable Error Recovery (`Reconnect Hevy`, `Retry`, `Use my key`, `Paste text`) & `401 HEVY_AUTH_EXPIRED`**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `apps/web/src/app/api/hevy/routines/{sync,rename,undo}/route.ts`, `apps/web/test/api-routes.test.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`mapErrorToRecoveryAction` + `api-routes.test.ts`)
+- [x] **`T-055` Offline Banner & Local Offline Sample / `Build Plan` Compiler Fallback**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`buildOfflineWorkoutFallback`)
+- [x] **`T-056` Plain-Language User-Facing Copy (`Workout preview`, `Shared (free)`, `AI access`)**
+  - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `grep` audit (`0` user-facing occurrences of `"Rack Sheet"`, `"Free pool"`, or `"off"` station counts)
+- [x] **`T-057` First-Run Locale Unit Inference (`lb` vs `kg`), Synchronized Docs & Signed `.aab` (`versionCode: 11`)**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `mobile-expo/app.json`, `docs/ONBOARDING_AND_CUJS.md`, `FEATURES.md`, `HANDOVER.md`
+  - **Verified:** `pnpm -r typecheck && pnpm test && pnpm build:web && (cd mobile-expo && npm run typecheck && npx @expo/agent-cli doctor)`
+
+---
+
+## Phase 9 — Future Iterations (v2 Backlog)
 
 - [ ] **`T-023` Live Post-Workout Webhook Progression Feed (`Activity` Tab v2)**
   - Re-introduce an opt-in Activity feed once real `workout.created` Hevy webhook volume is active (displaying 10-lb stack rep-bridge milestones and 1-tap rollback without synthetic simulation buttons).

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { HevyApiError } from "@reeltorack/hevy-client";
 import { PutRoutinesRequestSchema } from "@reeltorack/shared";
 import {
   getAuthenticatedSession,
@@ -66,6 +67,16 @@ export async function POST(req: NextRequest) {
       summary: `Restored "${previousRoutineBody.title}" in Hevy via PUT /v1/routines/${hevyRoutineId}!`
     });
   } catch (err) {
+    if (err instanceof HevyApiError && (err.status === 401 || err.status === 403)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          reasonCode: "HEVY_AUTH_EXPIRED",
+          error: "Your Hevy session expired — reconnect Hevy to restore this backup."
+        },
+        { status: 401 }
+      );
+    }
     const message = err instanceof Error ? err.message : "Failed to restore snapshot.";
     return NextResponse.json({ error: message }, { status: 500 });
   }

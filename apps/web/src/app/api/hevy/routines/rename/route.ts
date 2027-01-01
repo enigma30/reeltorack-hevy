@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { convertFetchedRoutineToPutBody } from "@reeltorack/hevy-client";
+import { convertFetchedRoutineToPutBody, HevyApiError } from "@reeltorack/hevy-client";
 import { RoutineSnapshotRecord } from "@reeltorack/storage";
 import {
   getAuthenticatedSession,
@@ -33,7 +33,11 @@ export async function POST(req: NextRequest) {
     const resolved = await resolveHevyClientForUser(session?.hevyUserId);
     if (!resolved) {
       return NextResponse.json(
-        { error: "Sign in with Hevy first to rename live Hevy routines." },
+        {
+          ok: false,
+          reasonCode: "HEVY_AUTH_EXPIRED",
+          error: "Your Hevy session expired — reconnect Hevy to rename routines."
+        },
         { status: 401 }
       );
     }
@@ -90,6 +94,16 @@ export async function POST(req: NextRequest) {
       message: `Renamed "${existing.title}" → "${updated.title}" in Hevy.`
     });
   } catch (err) {
+    if (err instanceof HevyApiError && (err.status === 401 || err.status === 403)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          reasonCode: "HEVY_AUTH_EXPIRED",
+          error: "Your Hevy session expired — reconnect Hevy to rename routines."
+        },
+        { status: 401 }
+      );
+    }
     const message = err instanceof Error ? err.message : "Failed to rename routine.";
     return NextResponse.json({ error: message }, { status: 500 });
   }

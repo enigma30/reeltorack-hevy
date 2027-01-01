@@ -33,9 +33,9 @@ ReelToRack focuses exclusively on pre-workout compilation and post-workout progr
 
 Both the Web/PWA (`apps/web`) and native Android/iOS (`mobile-expo`) apps share an identical, icon-driven, low-text layout:
 - **Top Bar:** Only the `[R2R] ReelToRack` mark on the left and a single **Settings Gear (`⚙`)** button on the right (displaying a small green status dot when connected to Hevy).
-- **Settings Sheet (`⚙`):** Houses all onboarding and utility preferences via a clean **`Preferences` / `Setup & Guide`** switch:
-  - **`Preferences`:** `Hevy Account` Connect / Sign out, `AI Key` (`My key` · `Free pool` · `Off` with live `Check` / `Clear` / `Remember`), `Appearance` Light / Dark, `Units` `lb` / `kg`, `Setup guide` + `Replay tips`, active gym summary, and `/privacy` link.
-  - **`Setup & Guide`:** Interactive 4-step setup checklist with live `✓` completion indicators (`1. Connect Hevy`, `2. Set Up Your Gym`, `3. AI Video & Photo Key`, `4. Share From YouTube & IG` phone install steps) plus concise input & Free-tier cap guides (full specification in [`docs/ONBOARDING_AND_CUJS.md`](./docs/ONBOARDING_AND_CUJS.md)).
+- **Settings Sheet (`⚙`):** Houses all onboarding and utility preferences under a unified **`Settings`** header with a **`Preferences` / `Setup & Guide`** switch:
+  - **`Preferences`:** `Hevy Account` Connect / Sign out, `AI access` (`My key` · `Shared (free)` · `Off` with live `Check` / `Clear` / `Remember` and boot self-repair on empty personal keys), `Appearance` Light / Dark, `Units` `lb` / `kg` (inferred from locale on first run), `Setup guide` + non-closing `Replay tips`, active gym station summary (`4 of 16 stations`), and `/privacy` link.
+  - **`Setup & Guide`:** Interactive 4-step setup checklist (`Setup checklist · X of 4 done`) with `44px` accessible action buttons and accurate `✓` completion indicators (`1. Connect Hevy`, `2. Set Up Your Gym` on explicit confirmation, `3. AI access`, `4. Share From YouTube & IG` on installed PWA/native app or received share intent) plus concise input & Free-tier cap guides (full specification in [`docs/ONBOARDING_AND_CUJS.md`](./docs/ONBOARDING_AND_CUJS.md)).
 - **3 Main Tabs:** **`Import`** · **`Routines`** · **`Gym`**.
 
 ### Tab 1: **`Import`** *(Default Landing Screen)*
@@ -46,10 +46,11 @@ Both the Web/PWA (`apps/web`) and native Android/iOS (`mobile-expo`) apps share 
      - *Instagram Reel / TikTok:* Probes public metadata first; if login-walled, renders a calm inline **2-Button Rescue Strip** (`Pick saved video` · `Paste caption`).
    - **`Build Plan`:** Pick session duration (`30m` · `45m` · `60m`) and tap a 2-column geometric split card (`Push` · `Pull` · `Legs` · `Upper` · `Full Body` · `Core & Flow`) tailored automatically to the active gym's available stations.
 
-2. **Numbered Rack Sheet & `Save to Hevy` Sheet:**
-   - Displays an inline-editable Routine Title, an instant **`My Gym ▾` gym switcher** right in the Rack Sheet header, an **`aiSource` provenance subtitle** (`AI · your key`, `AI · free pool`, `Cached sample`, `Parsed from text`), and numbered `01` / `02` Rack Sheet rows with video timestamps (`🎥 00:18`), superset left brackets (`┃ Superset A`), low-confidence `?` indicators, and `✦ New` / `⇄ Adapted` badges.
+2. **Numbered Workout Preview & `Save to Hevy` Sheet:**
+   - On the user's first sample/import, displays a 1-time inline **`Where do you train?`** 4-preset picker (`Commercial · Hotel · Home · Office` + `lb`/`kg` unit toggle) and an expandable **`⇄ Adapted for [Gym] · N changes ▾`** summary listing before → after equipment swaps.
+   - Displays an inline-editable Routine Title, an instant **`My Gym ▾` gym switcher**, a plain-language **`aiSource` provenance subtitle** (`AI · your key`, `AI · shared`, `Cached sample`, `Parsed from text`), and numbered `01` / `02` exercise rows with video timestamps (`🎥 00:18`), superset left brackets (`┃ Superset A`), low-confidence `?` indicators, and `✦ New` / `⇄ Adapted` badges.
    - Tapping a row expands compact inline controls (`−/+ Sets`, `−/+ Reps` or `Seconds`, `−/+ Weight`, `Rename`, `Use native` / `Use custom`, `Remove`), plus a **Custom Exercise Preview Card** showing exact Hevy equipment, primary/secondary muscles, chained complex bottleneck phases, reuse status, and `Custom slots: X of 7 used`.
-   - Active Rack Sheet drafts persist across Hevy OAuth redirects and save via a clean 2-option **`Save to Hevy`** sheet (`New routine` + Folder picker, or `Add to routine`, revealing `Replace` only when Hevy's 4-routine Free-tier cap is reached, with idempotent custom exercise reuse, `"All"` protection, and **1-Tap Undo**).
+   - Unsaved drafts (`< 30 min` or returning from Hevy OAuth) persist across OAuth redirects and save via a cap-aware 2-option **`Save to Hevy`** sheet (`New routine` + Folder picker, or `Add to routine`, warning ahead of `7/7` custom slot fallbacks, `4/4` Free routine caps, and `150`-set limits). After saving, the preview locks into **`✓ Saved to Hevy`** (`Start new import` + `Save again as copy…` guard + **1-Tap Undo**).
 
 ---
 

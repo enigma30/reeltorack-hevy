@@ -4,13 +4,28 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AiSource,
   BRAND,
+  buildOfflineWorkoutFallback,
+  buildPresetGymForUnit,
+  buildSavePreflightSummary,
   CompiledRoutinePlan,
   ExtractedMovement,
+  formatGymStationsChip,
+  formatPlainAiSourceLabel,
+  getImportStageLabel,
   GYM_PRESETS,
   GymProfile,
   HEVY_FREE_TIER_CUSTOM_EXERCISE_LIMIT,
   HevyEquipmentCategory,
   HEVY_MAX_SETS_PER_ROUTINE,
+  inferDefaultUnitSystemFromLocale,
+  mapErrorToRecoveryAction,
+  QUICK_GYM_PRESET_OPTIONS,
+  QuickGymPresetOption,
+  RecoveryActionKind,
+  repairAiKeyModeOnBoot,
+  resolveSetupChecklist,
+  shouldRestorePersistedDraft,
+  summarizeGymAdaptations,
   VideoWorkoutExtract
 } from "@reeltorack/shared";
 
@@ -57,6 +72,8 @@ type HardwareKey = keyof GymProfile["specificHardware"];
 interface LocalPersistedState {
   activeGymId?: string;
   gyms?: GymProfile[];
+  gymConfirmedAt?: string | null;
+  shareIntentSeen?: boolean;
 }
 
 interface PersistedDraftWorkout {
@@ -67,6 +84,15 @@ interface PersistedDraftWorkout {
   titleTouched: boolean;
   slotOverrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">;
   customExTitles: Record<number, string>;
+  updatedAtMs?: number;
+  savedAtIso?: string | null;
+}
+
+interface SavedWorkoutReceipt {
+  savedAtIso: string;
+  routineId: string;
+  routineTitle: string;
+  syncMode: SyncMode;
 }
 
 interface PickedScanPhoto {
@@ -184,20 +210,7 @@ function formatMuscleToken(raw: string): string {
 }
 
 function formatAiSourceLabel(src: AiSource | null): string | null {
-  switch (src) {
-    case "user_key":
-      return "AI · your key";
-    case "free_pool":
-      return "AI · free pool";
-    case "sample_cache":
-      return "Cached sample";
-    case "url_cache":
-      return "Cached";
-    case "parsed_text":
-      return "Parsed from text";
-    default:
-      return null;
-  }
+  return formatPlainAiSourceLabel(src);
 }
 
 function formatSupersetLabel(group: number | null | undefined): string | null {
@@ -519,10 +532,20 @@ export function ReelToRackStudio() {
   const [scanPreview, setScanPreview] = useState<GymScanPreviewState | null>(null);
   const gymPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Settings Sheet & AI Key Strategy (Mine · Free pool · Off) + Setup Guide Tab
+  // Settings Sheet & AI Key Strategy (Mine · Shared · Off) + Setup Guide Tab
   const [settingsTab, setSettingsTab] = useState<"prefs" | "guide">("prefs");
   const [showShareInstallSteps, setShowShareInstallSteps] = useState(false);
   const [isMobileBrowser, setIsMobileBrowser] = useState(false);
+  const [isStandalonePwa, setIsStandalonePwa] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+  const [gymConfirmedAt, setGymConfirmedAt] = useState<string | null>(null);
+  const [shareIntentSeen, setShareIntentSeen] = useState(false);
+  const [quickPresetDismissed, setQuickPresetDismissed] = useState(false);
+  const [showAdaptationDetails, setShowAdaptationDetails] = useState(false);
+  const [savedReceipt, setSavedReceipt] = useState<SavedWorkoutReceipt | null>(null);
+  const [keyRepairedHint, setKeyRepairedHint] = useState(false);
+  const [tipsReplayedInline, setTipsReplayedInline] = useState(false);
+
   const [keyMode, setKeyMode] = useState<AiKeyMode>("free_pool");
   const [byokKey, setByokKey] = useState("");
   const [rememberKey, setRememberKey] = useState(false);
@@ -532,30 +555,156 @@ export function ReelToRackStudio() {
   }>({ status: "idle" });
   const [showSettingsModal, setShowSettingsModal] = useState(false);
 
+  const activeRequestRef = useRef<{
+    controller: AbortController;
+    abortReason?: "user" | "timeout";
+    stageTimers: Array<ReturnType<typeof setTimeout>>;
+    timeoutId: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const lastRetryActionRef = useRef<(() => void) | null>(null);
+
   // Toast
   const [toast, setToast] = useState<{
     kind: "loading" | "success" | "error";
     text: string;
+    canCancel?: boolean;
+    recoveryAction?: RecoveryActionKind;
+    recoveryLabel?: string;
+    secondaryAction?: "paste_text" | "open_ai_settings";
+    secondaryLabel?: string;
     undoSnapshot?: StoredSnapshotItem;
     openHevy?: boolean;
     openSettings?: boolean;
   } | null>(null);
 
-  const persistGymsLocally = useCallback((nextGyms: GymProfile[], nextActiveId: string) => {
-    try {
-      const payload: LocalPersistedState = { gyms: nextGyms, activeGymId: nextActiveId };
-      window.localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore storage quota errors
-    }
+  const clearActiveRequestTimers = useCallback(() => {
+    const cur = activeRequestRef.current;
+    if (!cur) return;
+    for (const t of cur.stageTimers) clearTimeout(t);
+    clearTimeout(cur.timeoutId);
+    activeRequestRef.current = null;
   }, []);
+
+  const cancelActiveRequest = useCallback(() => {
+    const cur = activeRequestRef.current;
+    if (cur) {
+      cur.abortReason = "user";
+      for (const t of cur.stageTimers) clearTimeout(t);
+      clearTimeout(cur.timeoutId);
+      cur.controller.abort();
+      activeRequestRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
+  const startStagedRequest = useCallback(
+    (kind: "video" | "scan" | "plan", timeoutMs = 95_000) => {
+      const prev = activeRequestRef.current;
+      if (prev) {
+        prev.abortReason = "user";
+        for (const t of prev.stageTimers) clearTimeout(t);
+        clearTimeout(prev.timeoutId);
+        prev.controller.abort();
+      }
+      const controller = new AbortController();
+      const entry = {
+        controller,
+        abortReason: undefined as "user" | "timeout" | undefined,
+        stageTimers: [] as Array<ReturnType<typeof setTimeout>>,
+        timeoutId: setTimeout(() => {
+          entry.abortReason = "timeout";
+          controller.abort();
+        }, timeoutMs)
+      };
+      setToast({
+        kind: "loading",
+        text: getImportStageLabel(kind, 0),
+        canCancel: true
+      });
+      const delays = kind === "video" ? [2800, 7200] : [2600];
+      delays.forEach((ms, idx) => {
+        const timer = setTimeout(() => {
+          if (activeRequestRef.current === entry && !controller.signal.aborted) {
+            setToast({
+              kind: "loading",
+              text: getImportStageLabel(kind, idx + 1),
+              canCancel: true
+            });
+          }
+        }, ms);
+        entry.stageTimers.push(timer);
+      });
+      activeRequestRef.current = entry;
+      return entry;
+    },
+    []
+  );
+
+  const showMappedErrorToast = useCallback(
+    (params: {
+      status?: number;
+      reasonCode?: string;
+      rawMessage?: string;
+      retryFn?: (() => void) | null;
+      allowPasteTextFallback?: boolean;
+      undoSnapshot?: StoredSnapshotItem;
+    }) => {
+      lastRetryActionRef.current = params.retryFn ?? null;
+      const mapped = mapErrorToRecoveryAction({
+        status: params.status,
+        reasonCode: params.reasonCode,
+        rawMessage: params.rawMessage,
+        isOffline: !isOnline,
+        canRetry: Boolean(params.retryFn),
+        allowPasteTextFallback: params.allowPasteTextFallback
+      });
+      setToast({
+        kind: "error",
+        text: mapped.message,
+        recoveryAction: mapped.action,
+        recoveryLabel: mapped.actionLabel,
+        secondaryAction: mapped.secondaryAction,
+        secondaryLabel: mapped.secondaryActionLabel,
+        undoSnapshot: params.undoSnapshot
+      });
+    },
+    [isOnline]
+  );
+
+  const persistGymsLocally = useCallback(
+    (
+      nextGyms: GymProfile[],
+      nextActiveId: string,
+      opts?: { confirmedAt?: string | null; shareSeen?: boolean }
+    ) => {
+      try {
+        const rawPrev = window.localStorage.getItem(LOCAL_STATE_KEY);
+        const prev = rawPrev ? (JSON.parse(rawPrev) as LocalPersistedState) : {};
+        const payload: LocalPersistedState = {
+          gyms: nextGyms,
+          activeGymId: nextActiveId,
+          gymConfirmedAt:
+            opts?.confirmedAt !== undefined ? opts.confirmedAt : prev.gymConfirmedAt ?? gymConfirmedAt,
+          shareIntentSeen:
+            opts?.shareSeen !== undefined ? opts.shareSeen : prev.shareIntentSeen ?? shareIntentSeen
+        };
+        window.localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(payload));
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+    [gymConfirmedAt, shareIntentSeen]
+  );
 
   const persistDraft = useCallback((draft: PersistedDraftWorkout | null) => {
     try {
       if (!draft) {
         window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
       } else {
-        window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+        window.sessionStorage.setItem(
+          DRAFT_STORAGE_KEY,
+          JSON.stringify({ ...draft, updatedAtMs: draft.updatedAtMs ?? Date.now() })
+        );
       }
     } catch {
       // Ignore storage quota errors
@@ -563,7 +712,7 @@ export function ReelToRackStudio() {
   }, []);
 
   useEffect(() => {
-    if (extract && plan) {
+    if (extract && plan && !savedReceipt) {
       persistDraft({
         extract,
         plan,
@@ -571,10 +720,22 @@ export function ReelToRackStudio() {
         workoutTitle,
         titleTouched,
         slotOverrides,
-        customExTitles
+        customExTitles,
+        updatedAtMs: Date.now(),
+        savedAtIso: null
       });
     }
-  }, [extract, plan, aiSource, workoutTitle, titleTouched, slotOverrides, customExTitles, persistDraft]);
+  }, [
+    extract,
+    plan,
+    aiSource,
+    workoutTitle,
+    titleTouched,
+    slotOverrides,
+    customExTitles,
+    savedReceipt,
+    persistDraft
+  ]);
 
   const persistKeySettings = useCallback(
     (nextMode: AiKeyMode, nextKey: string, nextRemember: boolean) => {
@@ -646,6 +807,8 @@ export function ReelToRackStudio() {
       setExtract(nextExtract);
       setPlan(nextPlan);
       setAiSource(nextAiSource ?? null);
+      setSavedReceipt(null);
+      setShowAdaptationDetails(false);
       setSocialRescue(null);
       setSlotOverrides({});
       setCustomExTitles({});
@@ -658,22 +821,22 @@ export function ReelToRackStudio() {
     [scrollToRackSheet]
   );
 
-  const isKeyActionableReason = (code?: string) =>
-    code === "FREE_POOL_COOLDOWN" ||
-    code === "GEMINI_KEY_REQUIRED" ||
-    code === "DAILY_SERVER_POOL_EXHAUSTED" ||
-    code === "DAILY_USER_QUOTA_REACHED" ||
-    code === "AUTH_OR_BYOK_REQUIRED";
-
   const handleLoadSampleChip = useCallback(
     async (chip: { id: string; label: string; url: string }, targetGym: GymProfile) => {
       setUrlInput(chip.url);
       setSocialRescue(null);
-      setToast({ kind: "loading", text: "Loading workout..." });
+      if (!isOnline) {
+        const offline = buildOfflineWorkoutFallback({ sampleId: chip.id, gym: targetGym });
+        applyWorkout(offline.extract, offline.plan, offline.aiSource);
+        setToast(null);
+        return;
+      }
+      const reqEntry = startStagedRequest("plan", 20_000);
       try {
         const res = await fetch("/api/video/extract", {
           method: "POST",
           headers: buildHeaders(true),
+          signal: reqEntry.controller.signal,
           body: JSON.stringify({
             sampleId: chip.id,
             gymProfile: targetGym,
@@ -687,16 +850,23 @@ export function ReelToRackStudio() {
           error?: string;
         };
         if (!res.ok || !data.extract || !data.plan) {
-          setToast({ kind: "error", text: data.error ?? "Could not load sample." });
+          const offline = buildOfflineWorkoutFallback({ sampleId: chip.id, gym: targetGym });
+          applyWorkout(offline.extract, offline.plan, offline.aiSource);
+          setToast(null);
           return;
         }
         applyWorkout(data.extract, data.plan, data.aiSource ?? "sample_cache");
         setToast(null);
       } catch {
-        setToast({ kind: "error", text: "You're offline — check connection and retry." });
+        if (reqEntry.abortReason === "user") return;
+        const offline = buildOfflineWorkoutFallback({ sampleId: chip.id, gym: targetGym });
+        applyWorkout(offline.extract, offline.plan, offline.aiSource);
+        setToast(null);
+      } finally {
+        if (activeRequestRef.current === reqEntry) clearActiveRequestTimers();
       }
     },
-    [applyWorkout, buildHeaders]
+    [applyWorkout, buildHeaders, clearActiveRequestTimers, isOnline, startStagedRequest]
   );
 
   const runUrlImport = useCallback(
@@ -708,12 +878,20 @@ export function ReelToRackStudio() {
         });
         return;
       }
+      if (!isOnline) {
+        showMappedErrorToast({
+          isOffline: true,
+          retryFn: () => void runUrlImport(rawUrl, targetGym)
+        } as { rawMessage?: string; retryFn: () => void });
+        return;
+      }
       setSocialRescue(null);
-      setToast({ kind: "loading", text: "Watching video & matching Hevy exercises..." });
+      const reqEntry = startStagedRequest("video", 95_000);
       try {
         const res = await fetch("/api/video/extract", {
           method: "POST",
           headers: buildHeaders(true),
+          signal: reqEntry.controller.signal,
           body: JSON.stringify({
             url: rawUrl.trim(),
             gymProfile: targetGym,
@@ -744,10 +922,12 @@ export function ReelToRackStudio() {
           return;
         }
         if (!res.ok || !data.extract || !data.plan) {
-          setToast({
-            kind: "error",
-            text: data.error ?? "Could not import video.",
-            openSettings: isKeyActionableReason(data.reasonCode)
+          showMappedErrorToast({
+            status: res.status,
+            reasonCode: data.reasonCode,
+            rawMessage: data.error ?? "Could not import video.",
+            retryFn: res.status >= 500 ? () => void runUrlImport(rawUrl, targetGym) : null,
+            allowPasteTextFallback: true
           });
           return;
         }
@@ -762,11 +942,47 @@ export function ReelToRackStudio() {
           setToast(null);
         }
       } catch {
-        setToast({ kind: "error", text: "Network error importing link." });
+        if (reqEntry.abortReason === "user") return;
+        if (reqEntry.abortReason === "timeout") {
+          setShowTextBox(true);
+          showMappedErrorToast({
+            status: 408,
+            rawMessage: "Video took over 95s — paste the description/exercises or tap Retry.",
+            retryFn: () => void runUrlImport(rawUrl, targetGym),
+            allowPasteTextFallback: true
+          });
+          return;
+        }
+        showMappedErrorToast({
+          status: 503,
+          rawMessage: "Connection interrupted while importing link.",
+          retryFn: () => void runUrlImport(rawUrl, targetGym),
+          allowPasteTextFallback: true
+        });
+      } finally {
+        if (activeRequestRef.current === reqEntry) clearActiveRequestTimers();
       }
     },
-    [applyWorkout, buildHeaders]
+    [
+      applyWorkout,
+      buildHeaders,
+      clearActiveRequestTimers,
+      isOnline,
+      showMappedErrorToast,
+      startStagedRequest
+    ]
   );
+
+  useEffect(() => {
+    const updateOnline = () => setIsOnline(window.navigator.onLine !== false);
+    updateOnline();
+    window.addEventListener("online", updateOnline);
+    window.addEventListener("offline", updateOnline);
+    return () => {
+      window.removeEventListener("online", updateOnline);
+      window.removeEventListener("offline", updateOnline);
+    };
+  }, []);
 
   useEffect(() => {
     const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -779,6 +995,10 @@ export function ReelToRackStudio() {
     setTheme(initialTheme);
     document.documentElement.setAttribute("data-theme", initialTheme);
     setIsMobileBrowser(/\b(Android|iPhone|iPad|iPod)\b/i.test(window.navigator.userAgent));
+    const standalone =
+      Boolean(window.matchMedia?.("(display-mode: standalone)").matches) ||
+      Boolean((window.navigator as { standalone?: boolean }).standalone);
+    setIsStandalonePwa(standalone);
 
     const dismissed = window.localStorage.getItem(TIP_DISMISSED_STORAGE_KEY) === "1";
     setTipDismissed(dismissed);
@@ -791,19 +1011,36 @@ export function ReelToRackStudio() {
       "";
     if (savedKey) setByokKey(savedKey);
 
-    const savedMode = window.localStorage.getItem(AI_KEY_MODE_STORAGE_KEY) as AiKeyMode | null;
-    if (savedMode === "mine" || savedMode === "free_pool" || savedMode === "off") {
-      setKeyMode(savedMode);
-    } else if (savedKey) {
-      setKeyMode("mine");
+    const savedMode = window.localStorage.getItem(AI_KEY_MODE_STORAGE_KEY);
+    const repaired = repairAiKeyModeOnBoot(savedMode, savedKey);
+    setKeyMode(repaired.mode);
+    if (repaired.repairedFromEmptyMine) {
+      setKeyRepairedHint(true);
+      try {
+        window.localStorage.setItem(AI_KEY_MODE_STORAGE_KEY, "free_pool");
+      } catch {
+        // Ignore storage error
+      }
     }
+
+    const params = new URLSearchParams(window.location.search);
+    const hevyParam = params.get("hevy");
+    const sharedUrl = params.get("sharedUrl");
+    const sharedText = params.get("sharedText");
+    const sharedDraftId = params.get("draft");
+    const shareError = params.get("shareError");
 
     let restoredDraft = false;
     try {
       const draftRaw = window.sessionStorage.getItem(DRAFT_STORAGE_KEY);
       if (draftRaw) {
         const parsedDraft = JSON.parse(draftRaw) as PersistedDraftWorkout;
-        if (parsedDraft?.extract && parsedDraft?.plan) {
+        if (
+          shouldRestorePersistedDraft({
+            draft: parsedDraft,
+            isReturningFromOAuth: hevyParam === "connected"
+          })
+        ) {
           setExtract(parsedDraft.extract);
           setPlan(parsedDraft.plan);
           setAiSource(parsedDraft.aiSource ?? null);
@@ -815,14 +1052,21 @@ export function ReelToRackStudio() {
           setSlotOverrides(parsedDraft.slotOverrides ?? {});
           setCustomExTitles(parsedDraft.customExTitles ?? {});
           restoredDraft = true;
+        } else {
+          window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
         }
       }
     } catch {
       // Ignore malformed draft
     }
 
+    const localeUnit = inferDefaultUnitSystemFromLocale(window.navigator.language);
+    const localeDefaultGym = convertGymUnitSystem(DEFAULT_MY_GYM, localeUnit);
+
     let localGyms: GymProfile[] | null = null;
     let localActiveId: string | null = null;
+    let loadedConfirmedAt: string | null = null;
+    let loadedShareSeen = false;
     try {
       const raw = window.localStorage.getItem(LOCAL_STATE_KEY);
       if (raw) {
@@ -832,17 +1076,19 @@ export function ReelToRackStudio() {
           localGyms = sanitizeGymList(candidate);
         }
         if (parsed.activeGymId) localActiveId = parsed.activeGymId;
+        if (parsed.gymConfirmedAt) loadedConfirmedAt = parsed.gymConfirmedAt;
+        if (parsed.shareIntentSeen) loadedShareSeen = true;
       }
     } catch {
       // Ignore malformed storage
     }
 
-    const params = new URLSearchParams(window.location.search);
-    const hevyParam = params.get("hevy");
-    const sharedUrl = params.get("sharedUrl");
-    const sharedText = params.get("sharedText");
-    const sharedDraftId = params.get("draft");
-    const shareError = params.get("shareError");
+    if (sharedUrl || sharedText || sharedDraftId) {
+      loadedShareSeen = true;
+    }
+    setGymConfirmedAt(loadedConfirmedAt);
+    setShareIntentSeen(loadedShareSeen);
+
     if (sharedUrl) setUrlInput(sharedUrl);
     if (sharedText) {
       setTextInput(sharedText);
@@ -851,11 +1097,23 @@ export function ReelToRackStudio() {
 
     void (async () => {
       const sess = await refreshSession();
-      const merged = sanitizeGymList([...(localGyms ?? []), ...(sess?.gyms ?? [])]);
-      setGyms(merged);
-      const chosen = merged.find((g) => g.id === localActiveId) ?? merged[0] ?? DEFAULT_MY_GYM;
+      const serverGyms = !localGyms && sess?.gyms
+        ? sess.gyms.map((g) =>
+            g.id === "my-gym-default" && !loadedConfirmedAt
+              ? convertGymUnitSystem(g, localeUnit)
+              : g
+          )
+        : sess?.gyms ?? [];
+      const merged = sanitizeGymList([...(localGyms ?? []), ...serverGyms]);
+      const finalGyms = merged.length > 0 ? merged : [localeDefaultGym];
+      setGyms(finalGyms);
+      const chosen =
+        finalGyms.find((g) => g.id === localActiveId) ?? finalGyms[0] ?? localeDefaultGym;
       setActiveGymId(chosen.id);
-      persistGymsLocally(merged, chosen.id);
+      persistGymsLocally(finalGyms, chosen.id, {
+        confirmedAt: loadedConfirmedAt,
+        shareSeen: loadedShareSeen
+      });
 
       if (hevyParam === "connected") {
         if (sess?.connected) {
@@ -962,17 +1220,21 @@ export function ReelToRackStudio() {
     }
   };
 
-  const replayTips = () => {
+  const replayTips = (closeModal = false) => {
     setTipDismissed(false);
+    setQuickPresetDismissed(false);
+    setTipsReplayedInline(true);
     try {
       window.localStorage.removeItem(TIP_DISMISSED_STORAGE_KEY);
     } catch {
       // Ignore
     }
-    setActiveTab("import");
-    setSourceMode("link");
-    setShowSettingsModal(false);
-    setToast({ kind: "success", text: "Tips & sample reels visible on Import" });
+    if (closeModal) {
+      setActiveTab("import");
+      setSourceMode("link");
+      setShowSettingsModal(false);
+      setToast({ kind: "success", text: "Tips & sample reels visible on Import" });
+    }
   };
 
   const handleCheckKey = async () => {
@@ -1045,12 +1307,13 @@ export function ReelToRackStudio() {
     [buildHeaders, titleTouched, workoutTitle]
   );
 
-  // Inline Rack Sheet Mutators (Sets, Reps/Duration, Weight, Remove, Add)
+  // Inline Workout Preview Mutators (Sets, Reps/Duration, Weight, Remove, Add)
   const handleMutateMovement = async (
     slotIdx: number,
     mutator: (m: ExtractedMovement) => ExtractedMovement
   ) => {
     if (!extract) return;
+    setSavedReceipt(null);
     const nextMovements = extract.movements.map((m, idx) =>
       idx === slotIdx ? mutator(m) : m
     );
@@ -1060,6 +1323,7 @@ export function ReelToRackStudio() {
 
   const handleRemoveSlot = async (slotIdx: number) => {
     if (!extract || extract.movements.length <= 1) return;
+    setSavedReceipt(null);
     const nextMovements = extract.movements
       .filter((_, idx) => idx !== slotIdx)
       .map((m, idx) => ({ ...m, orderIndex: idx }));
@@ -1085,6 +1349,7 @@ export function ReelToRackStudio() {
 
   const handleAppendMovementLine = async () => {
     if (!extract || !addMoveInput.trim()) return;
+    setSavedReceipt(null);
     setToast({ kind: "loading", text: "Adding movement..." });
     try {
       const res = await fetch("/api/video/extract", {
@@ -1144,12 +1409,12 @@ export function ReelToRackStudio() {
     if (keyMode === "off" && !textInput.trim()) {
       setToast({
         kind: "error",
-        text: "Video file analysis needs an AI key — enable Free Pool or add your key in Settings (⚙).",
+        text: "Video file analysis needs AI access — enable Shared (free) or add your key in Settings (⚙).",
         openSettings: true
       });
       return;
     }
-    setToast({ kind: "loading", text: `Analyzing ${pickedVideoFile.name}...` });
+    const reqEntry = startStagedRequest("video", 95_000);
     try {
       const form = new FormData();
       form.append("file", pickedVideoFile);
@@ -1160,6 +1425,7 @@ export function ReelToRackStudio() {
       const res = await fetch("/api/video/extract", {
         method: "POST",
         headers: buildHeaders(false),
+        signal: reqEntry.controller.signal,
         body: form
       });
       const data = (await res.json()) as {
@@ -1170,10 +1436,12 @@ export function ReelToRackStudio() {
         error?: string;
       };
       if (!res.ok || !data.extract || !data.plan) {
-        setToast({
-          kind: "error",
-          text: data.error ?? "Could not extract video.",
-          openSettings: isKeyActionableReason(data.reasonCode)
+        showMappedErrorToast({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Could not extract video.",
+          retryFn: res.status >= 500 ? () => void handleExtractVideoFile() : null,
+          allowPasteTextFallback: true
         });
         return;
       }
@@ -1181,17 +1449,29 @@ export function ReelToRackStudio() {
       setPickedVideoFile(null);
       setToast(null);
     } catch {
-      setToast({ kind: "error", text: "Video upload failed." });
+      if (reqEntry.abortReason === "user") return;
+      showMappedErrorToast({
+        status: reqEntry.abortReason === "timeout" ? 408 : 503,
+        rawMessage:
+          reqEntry.abortReason === "timeout"
+            ? "Video analysis timed out — try a shorter clip or paste the caption."
+            : "Video upload interrupted.",
+        retryFn: () => void handleExtractVideoFile(),
+        allowPasteTextFallback: true
+      });
+    } finally {
+      if (activeRequestRef.current === reqEntry) clearActiveRequestTimers();
     }
   };
 
   const handleImportText = async () => {
     if (!textInput.trim()) return;
-    setToast({ kind: "loading", text: "Building workout..." });
+    const reqEntry = startStagedRequest("plan", 30_000);
     try {
       const res = await fetch("/api/video/extract", {
         method: "POST",
         headers: buildHeaders(true),
+        signal: reqEntry.controller.signal,
         body: JSON.stringify({
           textPrompt: textInput.trim(),
           gymProfile: activeGym,
@@ -1205,23 +1485,44 @@ export function ReelToRackStudio() {
         error?: string;
       };
       if (!res.ok || !data.extract || !data.plan) {
-        setToast({ kind: "error", text: data.error ?? "Could not parse exercises." });
+        showMappedErrorToast({
+          status: res.status,
+          rawMessage: data.error ?? "Could not parse exercises."
+        });
         return;
       }
       applyWorkout(data.extract, data.plan, data.aiSource ?? "parsed_text");
       setShowTextBox(false);
       setToast(null);
     } catch {
-      setToast({ kind: "error", text: "Network error." });
+      if (reqEntry.abortReason === "user") return;
+      showMappedErrorToast({
+        status: 503,
+        rawMessage: "Connection error parsing text.",
+        retryFn: () => void handleImportText()
+      });
+    } finally {
+      if (activeRequestRef.current === reqEntry) clearActiveRequestTimers();
     }
   };
 
   const handleGenerateWorkout = async () => {
-    setToast({ kind: "loading", text: "Generating workout..." });
+    if (!isOnline) {
+      const offline = buildOfflineWorkoutFallback({
+        focus,
+        durationMinutes: duration,
+        gym: activeGym
+      });
+      applyWorkout(offline.extract, offline.plan, offline.aiSource);
+      setToast(null);
+      return;
+    }
+    const reqEntry = startStagedRequest("plan", 30_000);
     try {
       const res = await fetch("/api/routines/plan", {
         method: "POST",
         headers: buildHeaders(true),
+        signal: reqEntry.controller.signal,
         body: JSON.stringify({
           gymProfile: activeGym,
           focus,
@@ -1236,13 +1537,28 @@ export function ReelToRackStudio() {
         error?: string;
       };
       if (!res.ok || !data.extract || !data.plan) {
-        setToast({ kind: "error", text: data.error ?? "Could not generate workout." });
+        const offline = buildOfflineWorkoutFallback({
+          focus,
+          durationMinutes: duration,
+          gym: activeGym
+        });
+        applyWorkout(offline.extract, offline.plan, offline.aiSource);
+        setToast(null);
         return;
       }
       applyWorkout(data.extract, data.plan, data.aiSource ?? "parsed_text");
       setToast(null);
     } catch {
-      setToast({ kind: "error", text: "Network error." });
+      if (reqEntry.abortReason === "user") return;
+      const offline = buildOfflineWorkoutFallback({
+        focus,
+        durationMinutes: duration,
+        gym: activeGym
+      });
+      applyWorkout(offline.extract, offline.plan, offline.aiSource);
+      setToast(null);
+    } finally {
+      if (activeRequestRef.current === reqEntry) clearActiveRequestTimers();
     }
   };
 
@@ -1275,6 +1591,7 @@ export function ReelToRackStudio() {
           useShortNames: true,
           customRoutineTitle: title,
           customExerciseTitles: customExTitles,
+          requireLiveAuth: Boolean(sessionState?.connected),
           folderChoice:
             syncMode === "create"
               ? {
@@ -1286,12 +1603,33 @@ export function ReelToRackStudio() {
         })
       });
       const data = (await res.json()) as {
+        routineId?: string;
+        routineTitle?: string;
         reasonCode?: string;
         existingRoutines?: ExistingHevyRoutineSummary[];
         backupSnapshot?: StoredSnapshotItem;
         message?: string;
         error?: string;
       };
+      if (res.status === 401 || data.reasonCode === "HEVY_AUTH_EXPIRED") {
+        persistDraft({
+          extract,
+          plan,
+          aiSource,
+          workoutTitle: title,
+          titleTouched,
+          slotOverrides,
+          customExTitles,
+          updatedAtMs: Date.now(),
+          savedAtIso: null
+        });
+        showMappedErrorToast({
+          status: 401,
+          reasonCode: "HEVY_AUTH_EXPIRED",
+          rawMessage: data.error
+        });
+        return;
+      }
       if (
         (res.status === 409 || res.status === 403) &&
         (data.reasonCode === "ROUTINE_LIMIT_EXCEEDED" ||
@@ -1310,9 +1648,22 @@ export function ReelToRackStudio() {
         return;
       }
       if (!res.ok) {
-        setToast({ kind: "error", text: data.error ?? "Failed to save routine." });
+        showMappedErrorToast({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Failed to save routine.",
+          retryFn: () => void handleSaveToHevy()
+        });
         return;
       }
+      const savedAtIso = new Date().toISOString();
+      setSavedReceipt({
+        savedAtIso,
+        routineId: data.routineId ?? "saved",
+        routineTitle: data.routineTitle ?? title,
+        syncMode
+      });
+      persistDraft(null);
       await refreshSession();
       setToast({
         kind: "success",
@@ -1321,7 +1672,11 @@ export function ReelToRackStudio() {
         openHevy: true
       });
     } catch {
-      setToast({ kind: "error", text: "Network error saving to Hevy." });
+      showMappedErrorToast({
+        status: 503,
+        rawMessage: "Connection error saving to Hevy.",
+        retryFn: () => void handleSaveToHevy()
+      });
     }
   };
 
@@ -1341,15 +1696,29 @@ export function ReelToRackStudio() {
             : undefined
         })
       });
-      const data = (await res.json()) as { summary?: string; error?: string };
+      const data = (await res.json()) as {
+        summary?: string;
+        reasonCode?: string;
+        error?: string;
+      };
       if (!res.ok) {
-        setToast({ kind: "error", text: data.error ?? "Restore failed." });
+        showMappedErrorToast({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Restore failed.",
+          retryFn: () => void handleUndo(snap)
+        });
         return;
       }
+      setSavedReceipt(null);
       await refreshSession();
       setToast({ kind: "success", text: cleanArrows(data.summary ?? "Restored previous routine.") });
     } catch {
-      setToast({ kind: "error", text: "Network error." });
+      showMappedErrorToast({
+        status: 503,
+        rawMessage: "Connection error restoring backup.",
+        retryFn: () => void handleUndo(snap)
+      });
     }
   };
 
@@ -1366,11 +1735,17 @@ export function ReelToRackStudio() {
       });
       const data = (await res.json()) as {
         backupSnapshot?: StoredSnapshotItem;
+        reasonCode?: string;
         message?: string;
         error?: string;
       };
       if (!res.ok) {
-        setToast({ kind: "error", text: data.error ?? "Rename failed." });
+        showMappedErrorToast({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Rename failed.",
+          retryFn: () => void handleRenameRoutine(routineId)
+        });
         return;
       }
       await refreshSession();
@@ -1380,24 +1755,50 @@ export function ReelToRackStudio() {
         undoSnapshot: data.backupSnapshot
       });
     } catch {
-      setToast({ kind: "error", text: "Network error." });
+      showMappedErrorToast({
+        status: 503,
+        rawMessage: "Connection error renaming routine.",
+        retryFn: () => void handleRenameRoutine(routineId)
+      });
     }
   };
 
   // Gym Helpers (Deduplicated by Name)
-  const saveGymUpdate = async (updated: GymProfile) => {
+  const saveGymUpdate = async (updated: GymProfile, markConfirmed = true) => {
+    const confirmedIso = markConfirmed ? gymConfirmedAt ?? new Date().toISOString() : gymConfirmedAt;
+    if (markConfirmed && !gymConfirmedAt) {
+      setGymConfirmedAt(confirmedIso);
+    }
+    setSavedReceipt(null);
     const next = gyms.some((g) => g.id === updated.id)
       ? gyms.map((g) => (g.id === updated.id ? updated : g))
       : [...gyms, updated];
     setGyms(next);
     setActiveGymId(updated.id);
-    persistGymsLocally(next, updated.id);
+    persistGymsLocally(next, updated.id, { confirmedAt: confirmedIso });
     await recompileForGym(extract, updated, slotOverrides, customExTitles);
     fetch("/api/gyms/scan", {
       method: "POST",
       headers: buildHeaders(true),
       body: JSON.stringify({ saveCustomGym: updated })
     }).catch(() => undefined);
+  };
+
+  const handleApplyQuickPreset = async (opt: QuickGymPresetOption) => {
+    const existing = gyms.find((g) => g.name.trim().toLowerCase() === opt.gymName.toLowerCase());
+    if (existing) {
+      const converted = convertGymUnitSystem(existing, activeGym.unitSystem);
+      await saveGymUpdate(converted, true);
+      return;
+    }
+    // If the user still only has the initial "My Gym", update it in-place to keep their roster clean
+    const reuseDefault = gyms.length === 1 && gyms[0]?.id === "my-gym-default";
+    const built = buildPresetGymForUnit(
+      opt.id,
+      activeGym.unitSystem,
+      reuseDefault ? "my-gym-default" : `gym-${opt.id}`
+    );
+    await saveGymUpdate(built, true);
   };
 
   const handleAddOrSelectGym = async (rawName: string, presetId = "commercial-full") => {
@@ -1459,16 +1860,17 @@ export function ReelToRackStudio() {
     if (keyMode === "off") {
       setToast({
         kind: "error",
-        text: "Scan needs an AI key — enable Free Pool or add your key in Settings (⚙).",
+        text: "Scan needs AI access — enable Shared (free) or add your key in Settings (⚙).",
         openSettings: true
       });
       return;
     }
-    setToast({ kind: "loading", text: "Looking for equipment..." });
+    const reqEntry = startStagedRequest("scan", 95_000);
     try {
       const res = await fetch("/api/gyms/scan", {
         method: "POST",
         headers: buildHeaders(true),
+        signal: reqEntry.controller.signal,
         body: JSON.stringify({
           photos: scanPhotos.map((p) => ({
             base64Data: p.base64Data,
@@ -1488,10 +1890,11 @@ export function ReelToRackStudio() {
         error?: string;
       };
       if (!res.ok || !data.gym) {
-        setToast({
-          kind: "error",
-          text: data.error ?? "No gym equipment found — try a wider shot.",
-          openSettings: isKeyActionableReason(data.reasonCode)
+        showMappedErrorToast({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "No gym equipment found — try a wider shot.",
+          retryFn: res.status >= 500 ? () => void handleAnalyzeGymPhotos() : null
         });
         return;
       }
@@ -1511,7 +1914,17 @@ export function ReelToRackStudio() {
       setShowGymScanPanel(false);
       setToast(null);
     } catch {
-      setToast({ kind: "error", text: "Network error scanning photos." });
+      if (reqEntry.abortReason === "user") return;
+      showMappedErrorToast({
+        status: reqEntry.abortReason === "timeout" ? 408 : 503,
+        rawMessage:
+          reqEntry.abortReason === "timeout"
+            ? "Photo scan timed out — try 2–3 clearer photos or toggle stations below."
+            : "Connection interrupted while scanning photos.",
+        retryFn: () => void handleAnalyzeGymPhotos()
+      });
+    } finally {
+      if (activeRequestRef.current === reqEntry) clearActiveRequestTimers();
     }
   };
 
@@ -1556,6 +1969,68 @@ export function ReelToRackStudio() {
     [displayedGym]
   );
   const missingCount = missingItems.length;
+  const activeEnabledStations = useMemo(
+    () => EQUIPMENT_GRID_ITEMS.filter((i) => isEquipmentItemEnabled(activeGym, i)).length,
+    [activeGym]
+  );
+  const activeGymChipText = useMemo(
+    () => formatGymStationsChip(activeGym.name, activeEnabledStations, 16),
+    [activeEnabledStations, activeGym.name]
+  );
+  const adaptationSummary = useMemo(
+    () => (plan ? summarizeGymAdaptations(plan) : null),
+    [plan]
+  );
+  const setupChecklist = useMemo(
+    () =>
+      resolveSetupChecklist({
+        isConnected,
+        gymConfirmedAt,
+        keyMode,
+        hasPersonalKey: Boolean(byokKey.trim()),
+        keyCheckStatus: keyCheckState.status,
+        serverGeminiConfigured: sessionState?.serverGeminiConfigured,
+        freePoolCooldown: sessionState?.freePoolCooldown,
+        isStandalonePwa,
+        hasReceivedShareIntent: shareIntentSeen
+      }),
+    [
+      byokKey,
+      gymConfirmedAt,
+      isConnected,
+      isStandalonePwa,
+      keyCheckState.status,
+      keyMode,
+      sessionState?.freePoolCooldown,
+      sessionState?.serverGeminiConfigured,
+      shareIntentSeen
+    ]
+  );
+  const savePreflight = useMemo(() => {
+    if (!plan) return null;
+    const totalSets = plan.hevyPostRoutinePayload.routine.exercises.reduce(
+      (sum, ex) => sum + ex.sets.length,
+      0
+    );
+    const chosenTarget = routines.find((r) => r.id === targetRoutineId) ?? null;
+    return buildSavePreflightSummary({
+      title: workoutTitle.trim() || plan.hevyPostRoutinePayload.routine.title,
+      moveCount: plan.slots.length,
+      setCount: totalSets,
+      newCustomCount: plan.newCustomMintCount,
+      existingCustomCount: plan.existingCustomCount,
+      syncMode,
+      existingRoutineCount: routines.length,
+      targetRoutine: chosenTarget
+        ? {
+            title: chosenTarget.title,
+            exerciseCount: chosenTarget.exerciseCount,
+            totalSets: chosenTarget.totalSets
+          }
+        : null,
+      alreadySaved: Boolean(savedReceipt)
+    });
+  }, [plan, routines, savedReceipt, syncMode, targetRoutineId, workoutTitle]);
   const dbCapChoices = displayedGym.unitSystem === "kg" ? DB_CAPS_KG : DB_CAPS_LB;
   const cableStepChoices = displayedGym.unitSystem === "kg" ? CABLE_STEPS_KG : CABLE_STEPS_LB;
   const aiSourceBadge = formatAiSourceLabel(aiSource);
@@ -1626,6 +2101,13 @@ export function ReelToRackStudio() {
         </div>
       </header>
 
+      {/* Offline Status Strip */}
+      {!isOnline && (
+        <div role="status" className="offline-strip">
+          <span>Offline — sample workouts &amp; Build Plan still work locally.</span>
+        </div>
+      )}
+
       {/* Single Minimal Toast */}
       {toast && (
         <div
@@ -1637,25 +2119,73 @@ export function ReelToRackStudio() {
             <span>{toast.text}</span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-            {toast.openSettings && (
+            {toast.kind === "loading" && toast.canCancel && (
               <button
                 type="button"
                 className="pill-chip"
-                style={{ height: 28, fontSize: 12 }}
+                style={{ height: 30, fontSize: 12 }}
+                onClick={cancelActiveRequest}
+              >
+                Cancel
+              </button>
+            )}
+            {toast.recoveryAction === "reconnect_hevy" && (
+              <a
+                href="/api/hevy/oauth/start"
+                className="pill-chip primary"
+                style={{ height: 30, fontSize: 12 }}
+              >
+                {toast.recoveryLabel ?? "Reconnect Hevy"}
+              </a>
+            )}
+            {toast.recoveryAction === "retry" && lastRetryActionRef.current && (
+              <button
+                type="button"
+                className="pill-chip primary"
+                style={{ height: 30, fontSize: 12 }}
+                onClick={() => {
+                  const fn = lastRetryActionRef.current;
+                  if (fn) fn();
+                }}
+              >
+                {toast.recoveryLabel ?? "Retry"}
+              </button>
+            )}
+            {(toast.openSettings || toast.recoveryAction === "open_ai_settings") && (
+              <button
+                type="button"
+                className="pill-chip"
+                style={{ height: 30, fontSize: 12 }}
                 onClick={() => {
                   setSettingsTab("prefs");
                   if (!byokKey.trim()) setKeyMode("mine");
                   setShowSettingsModal(true);
                 }}
               >
-                AI Key ⚙
+                {toast.recoveryLabel ?? "AI access ⚙"}
+              </button>
+            )}
+            {(toast.recoveryAction === "paste_text" || toast.secondaryAction === "paste_text") && (
+              <button
+                type="button"
+                className="pill-chip"
+                style={{ height: 30, fontSize: 12 }}
+                onClick={() => {
+                  setActiveTab("import");
+                  setSourceMode("link");
+                  setShowTextBox(true);
+                  setToast(null);
+                  setTimeout(() => textBoxRef.current?.focus(), 40);
+                }}
+              >
+                {toast.secondaryLabel ?? "Paste text"}
               </button>
             )}
             {toast.undoSnapshot && (
               <button
                 type="button"
                 className="pill-chip"
-                style={{ height: 28, fontSize: 12 }}
+                style={{ height: 30, fontSize: 12 }}
                 onClick={() => void handleUndo(toast.undoSnapshot!)}
               >
                 Undo
@@ -1663,7 +2193,7 @@ export function ReelToRackStudio() {
             )}
             {toast.openHevy &&
               (isMobileBrowser ? (
-                <a href="hevy://" className="pill-chip primary" style={{ height: 28, fontSize: 12 }}>
+                <a href="hevy://" className="pill-chip primary" style={{ height: 30, fontSize: 12 }}>
                   Open Hevy
                 </a>
               ) : (
@@ -1672,7 +2202,7 @@ export function ReelToRackStudio() {
                   target="_blank"
                   rel="noopener noreferrer"
                   className="pill-chip primary"
-                  style={{ height: 28, fontSize: 12 }}
+                  style={{ height: 30, fontSize: 12 }}
                 >
                   Open Hevy ↗
                 </a>
@@ -1681,7 +2211,7 @@ export function ReelToRackStudio() {
               <button
                 type="button"
                 className="circle-btn"
-                style={{ width: 26, height: 26, border: 0 }}
+                style={{ width: 28, height: 28, border: 0 }}
                 aria-label="Dismiss"
                 onClick={() => setToast(null)}
               >
@@ -1766,12 +2296,16 @@ export function ReelToRackStudio() {
                       className="input-box"
                       placeholder="YouTube, Shorts, IG Reel, or TikTok link"
                       value={urlInput}
-                      onChange={(e) => setUrlInput(e.target.value)}
+                      onChange={(e) => {
+                        setUrlInput(e.target.value);
+                        if (socialRescue) setSocialRescue(null);
+                      }}
                     />
                     <button
                       type="submit"
                       className="compact-btn"
-                      disabled={toast?.kind === "loading"}
+                      disabled={toast?.kind === "loading" || !isOnline}
+                      title={!isOnline ? "Reconnect to import online links" : undefined}
                     >
                       Import
                     </button>
@@ -1807,7 +2341,7 @@ export function ReelToRackStudio() {
                         if (keyMode === "off" && !textInput.trim()) {
                           setToast({
                             kind: "error",
-                            text: "Video file import needs an AI key — enable Free Pool or add your key in ⚙.",
+                            text: "Video file import needs AI access — enable Shared (free) or add your key in ⚙.",
                             openSettings: true
                           });
                           return;
@@ -1842,10 +2376,7 @@ export function ReelToRackStudio() {
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11" />
                       </svg>
-                      <span>
-                        {activeGym.name}
-                        {missingCount > 0 ? ` · ${missingCount} off` : ""}
-                      </span>
+                      <span>{activeGymChipText}</span>
                     </button>
 
                     {pickedVideoFile && (
@@ -1959,10 +2490,7 @@ export function ReelToRackStudio() {
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                         <path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11" />
                       </svg>
-                      <span>
-                        {activeGym.name}
-                        {missingCount > 0 ? ` · ${missingCount} off` : ""}
-                      </span>
+                      <span>{activeGymChipText}</span>
                     </button>
                   </div>
 
@@ -1996,9 +2524,67 @@ export function ReelToRackStudio() {
               )}
             </section>
 
-            {/* Compiled Numbered Rack Sheet */}
+            {/* Compiled Numbered Workout Preview */}
             {plan && extract && (
               <section ref={rackSheetRef} className="card">
+                {/* 1-Time Inline Gym Preset Picker on First Import / Sample */}
+                {!gymConfirmedAt && !quickPresetDismissed && (
+                  <div className="quick-preset-strip">
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text-primary)" }}>
+                        Where do you train? Pick once to adapt equipment:
+                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        {(["lb", "kg"] as const).map((u) => (
+                          <button
+                            key={u}
+                            type="button"
+                            className={`pill-chip ${activeGym.unitSystem === u ? "active" : ""}`}
+                            style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
+                            onClick={() =>
+                              void saveGymUpdate(convertGymUnitSystem(activeGym, u), false)
+                            }
+                          >
+                            {u}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          className="circle-btn"
+                          style={{ width: 26, height: 26, border: 0 }}
+                          aria-label="Dismiss gym presets"
+                          onClick={() => setQuickPresetDismissed(true)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      {QUICK_GYM_PRESET_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={`pill-chip ${
+                            activeGym.name.toLowerCase() === opt.gymName.toLowerCase()
+                              ? "active"
+                              : ""
+                          }`}
+                          style={{ height: 34 }}
+                          onClick={() => void handleApplyQuickPreset(opt)}
+                        >
+                          <span>{opt.chipLabel}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {savedReceipt && (
+                  <div className="saved-state-banner">
+                    <span>✓ Saved to Hevy · &ldquo;{savedReceipt.routineTitle}&rdquo;</span>
+                  </div>
+                )}
+
                 <div className="workout-title-row">
                   <input
                     type="text"
@@ -2007,12 +2593,13 @@ export function ReelToRackStudio() {
                     value={workoutTitle}
                     onChange={(e) => {
                       setTitleTouched(true);
+                      setSavedReceipt(null);
                       setWorkoutTitle(e.target.value);
                     }}
                   />
 
                   <select
-                    aria-label="Active gym for Rack Sheet"
+                    aria-label="Active gym for Workout preview"
                     className="gym-select-pill"
                     value={activeGym.id}
                     onChange={(e) => {
@@ -2023,8 +2610,11 @@ export function ReelToRackStudio() {
                       }
                       const chosen = gyms.find((g) => g.id === nextId);
                       if (chosen) {
+                        setSavedReceipt(null);
+                        const confirmedIso = gymConfirmedAt ?? new Date().toISOString();
+                        setGymConfirmedAt(confirmedIso);
                         setActiveGymId(chosen.id);
-                        persistGymsLocally(gyms, chosen.id);
+                        persistGymsLocally(gyms, chosen.id, { confirmedAt: confirmedIso });
                         void recompileForGym(extract, chosen, slotOverrides, customExTitles);
                       }
                     }}
@@ -2046,6 +2636,8 @@ export function ReelToRackStudio() {
                       setPlan(null);
                       setExtract(null);
                       setAiSource(null);
+                      setSavedReceipt(null);
+                      setShowAdaptationDetails(false);
                       persistDraft(null);
                     }}
                   >
@@ -2054,10 +2646,33 @@ export function ReelToRackStudio() {
                 </div>
 
                 <div className="count-subtitle">
-                  Rack Sheet · {plan.slots.length}{" "}
-                  {plan.slots.length === 1 ? "Move" : "Moves"}
+                  Workout preview · {plan.slots.length}{" "}
+                  {plan.slots.length === 1 ? "move" : "moves"}
                   {aiSourceBadge ? ` · ${aiSourceBadge}` : ""}
                 </div>
+
+                {adaptationSummary && adaptationSummary.changeCount > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="adaptation-summary-bar"
+                      onClick={() => setShowAdaptationDetails((v) => !v)}
+                    >
+                      <span>⇄ {adaptationSummary.headline}</span>
+                      <span>{showAdaptationDetails ? "▴" : "▾"}</span>
+                    </button>
+                    {showAdaptationDetails && (
+                      <div className="adaptation-details-list">
+                        {adaptationSummary.changes.map((c) => (
+                          <div key={c.slotIndex}>
+                            <strong>{c.slotNumber}</strong> · {c.fromName} →{" "}
+                            <strong style={{ color: "var(--text-primary)" }}>{c.toName}</strong>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
 
                 <div className="exercise-rows">
                   {plan.slots.map((slot) => {
@@ -2399,6 +3014,7 @@ export function ReelToRackStudio() {
                                       ...customExTitles,
                                       [slot.slotIndex]: trimmed
                                     };
+                                    setSavedReceipt(null);
                                     setCustomExTitles(next);
                                     setEditingSlotIdx(null);
                                     void recompileForGym(extract, activeGym, slotOverrides, next);
@@ -2438,6 +3054,7 @@ export function ReelToRackStudio() {
                                         ...slotOverrides,
                                         [slot.slotIndex]: "NATIVE_FALLBACK"
                                       };
+                                      setSavedReceipt(null);
                                       setSlotOverrides(next);
                                       void recompileForGym(extract, activeGym, next, customExTitles);
                                     }}
@@ -2454,6 +3071,7 @@ export function ReelToRackStudio() {
                                         ...slotOverrides,
                                         [slot.slotIndex]: "CUSTOM_MINT"
                                       };
+                                      setSavedReceipt(null);
                                       setSlotOverrides(next);
                                       void recompileForGym(extract, activeGym, next, customExTitles);
                                     }}
@@ -2529,10 +3147,43 @@ export function ReelToRackStudio() {
                 </div>
 
                 <div style={{ marginTop: 14 }}>
-                  {isConnected ? (
+                  {savedReceipt ? (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                      <button
+                        type="button"
+                        className="primary-pill-btn"
+                        style={{ flex: 1, minWidth: 170 }}
+                        onClick={() => {
+                          setPlan(null);
+                          setExtract(null);
+                          setAiSource(null);
+                          setSavedReceipt(null);
+                          setUrlInput("");
+                          setShowAdaptationDetails(false);
+                          persistDraft(null);
+                        }}
+                      >
+                        Start new import
+                      </button>
+                      <button
+                        type="button"
+                        className="pill-chip"
+                        style={{ minHeight: 46, padding: "0 14px" }}
+                        onClick={() => {
+                          setSyncMode("create");
+                          setShowReplaceOption(false);
+                          setTargetRoutineId(null);
+                          setShowSaveModal(true);
+                        }}
+                      >
+                        Save again as copy…
+                      </button>
+                    </div>
+                  ) : isConnected ? (
                     <button
                       type="button"
                       className="primary-pill-btn"
+                      disabled={!isOnline}
                       onClick={() => {
                         setSyncMode("create");
                         setShowReplaceOption(false);
@@ -2857,9 +3508,12 @@ export function ReelToRackStudio() {
                 <button
                   type="button"
                   className="pill-chip"
-                  onClick={() => setShowSettingsModal(true)}
+                  onClick={() => {
+                    setSettingsTab("prefs");
+                    setShowSettingsModal(true);
+                  }}
                 >
-                  Scan needs an AI key ⚙
+                  Scan needs AI access ⚙
                 </button>
               ) : (
                 <button
@@ -3193,22 +3847,29 @@ export function ReelToRackStudio() {
               </button>
             </div>
 
-            {plan && (
+            {savePreflight && (
               <div className="save-summary-box">
                 <div style={{ fontWeight: 700, color: "var(--text-primary)" }}>
-                  {workoutTitle.trim() || plan.hevyPostRoutinePayload.routine.title} ·{" "}
-                  {plan.slots.length} {plan.slots.length === 1 ? "move" : "moves"} ·{" "}
-                  {plan.hevyPostRoutinePayload.routine.exercises.reduce(
-                    (sum, ex) => sum + ex.sets.length,
-                    0
-                  )}{" "}
-                  sets
+                  {savePreflight.headline}
                 </div>
                 <div style={{ color: "var(--text-secondary)" }}>
-                  {plan.newCustomMintCount > 0
-                    ? `Creates ${plan.newCustomMintCount} new custom exercise${plan.newCustomMintCount === 1 ? "" : "s"} · Train & log sets in Hevy`
-                    : "Matches existing Hevy library · Train & log sets in Hevy"}
+                  {savePreflight.customLine}
                 </div>
+                {savePreflight.capWarningLine && (
+                  <div
+                    style={{
+                      color: savePreflight.exceedsSetCap ? "var(--err)" : "var(--warn)",
+                      fontWeight: 600
+                    }}
+                  >
+                    {savePreflight.capWarningLine}
+                  </div>
+                )}
+                {savePreflight.duplicateWarningLine && (
+                  <div style={{ color: "var(--warn)", fontWeight: 600 }}>
+                    {savePreflight.duplicateWarningLine}
+                  </div>
+                )}
               </div>
             )}
 
@@ -3343,9 +4004,10 @@ export function ReelToRackStudio() {
             <button
               type="button"
               className="primary-pill-btn"
+              disabled={Boolean(savePreflight?.exceedsSetCap) || !isOnline}
               onClick={() => void handleSaveToHevy()}
             >
-              Confirm &amp; Save
+              {savedReceipt ? "Confirm & Save Copy" : "Confirm & Save"}
             </button>
           </div>
         </div>
@@ -3361,9 +4023,7 @@ export function ReelToRackStudio() {
         >
           <div className="modal-sheet" role="dialog" aria-modal="true" aria-label="Settings">
             <div className="workout-title-row" style={{ marginBottom: 0 }}>
-              <h2 style={{ fontSize: 18, fontWeight: 750 }}>
-                {settingsTab === "guide" ? "Setup & Guide" : "Settings"}
-              </h2>
+              <h2 style={{ fontSize: 18, fontWeight: 750 }}>Settings</h2>
               <button
                 type="button"
                 className="circle-btn"
@@ -3379,7 +4039,7 @@ export function ReelToRackStudio() {
                 role="tab"
                 aria-selected={settingsTab === "prefs"}
                 className={`mode-btn ${settingsTab === "prefs" ? "active" : ""}`}
-                style={{ height: 34, fontSize: 13 }}
+                style={{ height: 38, fontSize: 13 }}
                 onClick={() => setSettingsTab("prefs")}
               >
                 Preferences
@@ -3389,7 +4049,7 @@ export function ReelToRackStudio() {
                 role="tab"
                 aria-selected={settingsTab === "guide"}
                 className={`mode-btn ${settingsTab === "guide" ? "active" : ""}`}
-                style={{ height: 34, fontSize: 13 }}
+                style={{ height: 38, fontSize: 13 }}
                 onClick={() => setSettingsTab("guide")}
               >
                 Setup &amp; Guide
@@ -3398,23 +4058,27 @@ export function ReelToRackStudio() {
 
             {settingsTab === "guide" ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, color: "var(--text-muted)", fontWeight: 650 }}>
+                  <span>Setup checklist</span>
+                  <span>{setupChecklist.progressLabel}</span>
+                </div>
+
                 {/* Step 1: Connect Hevy */}
                 <div className="setup-step-card">
-                  <div className={`setup-step-num ${isConnected ? "done" : ""}`}>
-                    {isConnected ? "✓" : "1"}
+                  <div className={`setup-step-num ${setupChecklist.step1Connected ? "done" : ""}`}>
+                    {setupChecklist.step1Connected ? "✓" : "1"}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                       <span style={{ fontSize: 13.5, fontWeight: 700 }}>Connect Hevy</span>
-                      {isConnected ? (
+                      {setupChecklist.step1Connected ? (
                         <span style={{ fontSize: 12, fontWeight: 650, color: "var(--ok)" }}>
                           @{sessionState?.username ?? "connected"}
                         </span>
                       ) : (
                         <a
                           href="/api/hevy/oauth/start"
-                          className="pill-chip primary"
-                          style={{ height: 28, fontSize: 12 }}
+                          className="pill-chip primary setup-action-chip"
                         >
                           Connect
                         </a>
@@ -3428,16 +4092,15 @@ export function ReelToRackStudio() {
 
                 {/* Step 2: Configure Your Gym */}
                 <div className="setup-step-card">
-                  <div className={`setup-step-num ${gyms.length > 1 || missingCount > 0 ? "done" : ""}`}>
-                    {gyms.length > 1 || missingCount > 0 ? "✓" : "2"}
+                  <div className={`setup-step-num ${setupChecklist.step2GymConfirmed ? "done" : ""}`}>
+                    {setupChecklist.step2GymConfirmed ? "✓" : "2"}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                       <span style={{ fontSize: 13.5, fontWeight: 700 }}>Set Up Your Gym</span>
                       <button
                         type="button"
-                        className="pill-chip"
-                        style={{ height: 28, fontSize: 12 }}
+                        className="pill-chip setup-action-chip"
                         onClick={() => {
                           setShowSettingsModal(false);
                           setActiveTab("gym");
@@ -3447,31 +4110,22 @@ export function ReelToRackStudio() {
                       </button>
                     </div>
                     <div className="settings-sub">
-                      Active: {activeGym.name} ({16 - missingCount}/16 stations · {activeGym.unitSystem}). Scan up to 6 photos or toggle missing gear once so every reel auto-adapts.
+                      Active: {activeGymChipText} ({activeGym.unitSystem}). Scan up to 6 photos or toggle missing gear once so every reel auto-adapts.
                     </div>
                   </div>
                 </div>
 
-                {/* Step 3: AI Key */}
+                {/* Step 3: AI access */}
                 <div className="setup-step-card">
-                  <div
-                    className={`setup-step-num ${
-                      (keyMode === "mine" && Boolean(byokKey.trim())) || keyMode === "free_pool"
-                        ? "done"
-                        : ""
-                    }`}
-                  >
-                    {(keyMode === "mine" && Boolean(byokKey.trim())) || keyMode === "free_pool"
-                      ? "✓"
-                      : "3"}
+                  <div className={`setup-step-num ${setupChecklist.step3AiReady ? "done" : ""}`}>
+                    {setupChecklist.step3AiReady ? "✓" : "3"}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                      <span style={{ fontSize: 13.5, fontWeight: 700 }}>AI Video &amp; Photo Key</span>
+                      <span style={{ fontSize: 13.5, fontWeight: 700 }}>AI access</span>
                       <button
                         type="button"
-                        className="pill-chip"
-                        style={{ height: 28, fontSize: 12 }}
+                        className="pill-chip setup-action-chip"
                         onClick={() => {
                           setSettingsTab("prefs");
                           if (!byokKey.trim()) setKeyMode("mine");
@@ -3483,28 +4137,33 @@ export function ReelToRackStudio() {
                     <div className="settings-sub">
                       {keyMode === "mine" && byokKey.trim()
                         ? "Using your personal Google AI Studio key (stored only on this device)."
-                        : "Runs out of the box on the shared free pool — or add your free Google AI Studio key in 15s for unlimited scans."}
+                        : keyMode === "off"
+                          ? "Text-only mode ($0). Switch to Shared (free) or add a free Google AI Studio key for video & photo scans."
+                          : "Runs out of the box on Shared (free) — or add your free Google AI Studio key in 15s for unlimited scans."}
                     </div>
                   </div>
                 </div>
 
                 {/* Step 4: Phone Share Sheet */}
                 <div className="setup-step-card">
-                  <div className="setup-step-num">4</div>
+                  <div className={`setup-step-num ${setupChecklist.step4ShareReady ? "done" : ""}`}>
+                    {setupChecklist.step4ShareReady ? "✓" : "4"}
+                  </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                       <span style={{ fontSize: 13.5, fontWeight: 700 }}>Share From YouTube &amp; IG</span>
                       <button
                         type="button"
-                        className="pill-chip"
-                        style={{ height: 28, fontSize: 12 }}
+                        className="pill-chip setup-action-chip"
                         onClick={() => setShowShareInstallSteps((v) => !v)}
                       >
                         {showShareInstallSteps ? "Hide" : "How to"}
                       </button>
                     </div>
                     <div className="settings-sub">
-                      Install to your phone home screen for 1-tap Share → ReelToRack.
+                      {setupChecklist.step4ShareReady
+                        ? "Installed for 1-tap Share → ReelToRack."
+                        : "Install to your phone home screen for 1-tap Share → ReelToRack."}
                     </div>
                     {showShareInstallSteps && (
                       <div style={{ marginTop: 6, fontSize: 12, color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 4 }}>
@@ -3536,7 +4195,11 @@ export function ReelToRackStudio() {
                 </div>
 
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <button type="button" className="pill-chip" onClick={replayTips}>
+                  <button
+                    type="button"
+                    className="pill-chip setup-action-chip"
+                    onClick={() => replayTips(true)}
+                  >
                     Try sample reels
                   </button>
                   <a
@@ -3579,7 +4242,7 @@ export function ReelToRackStudio() {
               )}
             </div>
 
-            {/* AI Key Strategy: Mine · Free pool · Off */}
+            {/* AI access: Mine · Shared (free) · Off */}
             <div
               style={{
                 borderTop: "1px solid var(--border-subtle)",
@@ -3590,12 +4253,12 @@ export function ReelToRackStudio() {
               }}
             >
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <div className="settings-label">AI Key</div>
+                <div className="settings-label">AI access</div>
                 <div style={{ display: "flex", gap: 5 }}>
                   {(
                     [
                       ["mine", "My key"],
-                      ["free_pool", "Free pool"],
+                      ["free_pool", "Shared (free)"],
                       ["off", "Off"]
                     ] as const
                   ).map(([m, label]) => (
@@ -3603,9 +4266,10 @@ export function ReelToRackStudio() {
                       key={m}
                       type="button"
                       className={`pill-chip ${keyMode === m ? "active" : ""}`}
-                      style={{ height: 30, padding: "0 10px" }}
+                      style={{ height: 34, padding: "0 10px" }}
                       onClick={() => {
                         setKeyMode(m);
+                        setKeyRepairedHint(false);
                         persistKeySettings(m, byokKey, rememberKey);
                       }}
                     >
@@ -3614,6 +4278,12 @@ export function ReelToRackStudio() {
                   ))}
                 </div>
               </div>
+
+              {keyRepairedHint && keyMode === "free_pool" && (
+                <div className="settings-sub" style={{ color: "var(--accent-text)" }}>
+                  Switched to Shared (free) because no personal key was saved on this device.
+                </div>
+              )}
 
               {keyMode === "mine" && (
                 <>
@@ -3704,7 +4374,7 @@ export function ReelToRackStudio() {
 
               {keyMode === "free_pool" && (
                 <div className="settings-sub">
-                  Uses shared free Gemini pool ·{" "}
+                  Uses Shared (free) Gemini access ·{" "}
                   <a
                     href="https://aistudio.google.com/apikey"
                     target="_blank"
@@ -3757,7 +4427,7 @@ export function ReelToRackStudio() {
                     key={u}
                     type="button"
                     className={`pill-chip ${activeGym.unitSystem === u ? "active" : ""}`}
-                    onClick={() => void saveGymUpdate(convertGymUnitSystem(activeGym, u))}
+                    onClick={() => void saveGymUpdate(convertGymUnitSystem(activeGym, u), true)}
                   >
                     {u}
                   </button>
@@ -3767,7 +4437,14 @@ export function ReelToRackStudio() {
 
             {/* Tips & Setup Guide */}
             <div className="settings-row">
-              <div className="settings-label">Onboarding</div>
+              <div>
+                <div className="settings-label">Onboarding</div>
+                {tipsReplayedInline && (
+                  <div className="settings-sub" style={{ color: "var(--ok)" }}>
+                    ✓ Tips restored on Import
+                  </div>
+                )}
+              </div>
               <div style={{ display: "flex", gap: 6 }}>
                 <button
                   type="button"
@@ -3776,17 +4453,18 @@ export function ReelToRackStudio() {
                 >
                   Setup guide
                 </button>
-                <button type="button" className="pill-chip" onClick={replayTips}>
+                <button
+                  type="button"
+                  className="pill-chip"
+                  onClick={() => replayTips(false)}
+                >
                   Replay tips
                 </button>
               </div>
             </div>
 
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-muted)" }}>
-              <span>
-                Active gym: {activeGym.name}
-                {missingCount > 0 ? ` (${missingCount} off)` : ""}
-              </span>
+              <span>Active gym: {activeGymChipText}</span>
               <a
                 href="/privacy"
                 target="_blank"

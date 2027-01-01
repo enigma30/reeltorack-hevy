@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { compileWorkoutToHevyPlan, normalizeExerciseString } from "@reeltorack/compiler";
 import {
   convertFetchedRoutineToPutBody,
+  HevyApiError,
   HevyCustomLimitExceededError,
   HevyRoutineLimitExceededError
 } from "@reeltorack/hevy-client";
@@ -39,6 +40,7 @@ export async function POST(req: NextRequest) {
         folderId?: number | null;
         newFolderTitle?: string | null;
       };
+      requireLiveAuth?: boolean;
     };
 
     const extract = VideoWorkoutExtractSchema.parse(body.extract);
@@ -59,6 +61,18 @@ export async function POST(req: NextRequest) {
     const store = getStore();
     const session = await getAuthenticatedSession();
     const resolved = await resolveHevyClientForUser(session?.hevyUserId);
+
+    // If caller expected live Hevy OAuth (user clicked Save while signed in) but session/token expired
+    if (!resolved && (body.requireLiveAuth || session?.hevyUserId)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          reasonCode: "HEVY_AUTH_EXPIRED",
+          error: "Your Hevy session expired — reconnect Hevy (your workout preview is kept)."
+        },
+        { status: 401 }
+      );
+    }
 
     // Preview Sandbox Mode when user hasn't connected Hevy OAuth yet
     if (!resolved) {
@@ -502,6 +516,16 @@ export async function POST(req: NextRequest) {
               : `Saved "${targetRoutineTitle}"${newExSuffix}.`
     });
   } catch (err) {
+    if (err instanceof HevyApiError && (err.status === 401 || err.status === 403)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          reasonCode: "HEVY_AUTH_EXPIRED",
+          error: "Your Hevy session expired — reconnect Hevy (your workout preview is kept)."
+        },
+        { status: 401 }
+      );
+    }
     const message = err instanceof Error ? err.message : "Failed to sync routine to Hevy.";
     return NextResponse.json({ error: message }, { status: 500 });
   }

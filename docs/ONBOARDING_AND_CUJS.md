@@ -6,16 +6,16 @@
 
 ## 1. Onboarding & Setup CUJs (`O-01` … `O-05`)
 
-### `O-01` — First Launch & 10-Second Zero-Login Trial
-- **Goal:** A new visitor understands what ReelToRack does and compiles a real workout into a gym-adapted Rack Sheet within 10 seconds—without hitting a login wall or multi-screen wizard.
+### `O-01` — First Launch, 1-Tap Gym Preset & 10-Second Zero-Login Trial
+- **Goal:** A new visitor understands what ReelToRack does, sees gym equipment adaptation immediately, and previews a playable Hevy routine within 10 seconds—even offline and without hitting a login wall.
 - **User Journey:**
-  1. Open ReelToRack on Web, installed PWA, iOS, or Android → lands directly on **`Import`**.
+  1. Open ReelToRack on Web, installed PWA, iOS, or Android → lands directly on **`Import`** (with default weight units inferred from locale: `lb` for US, `kg` for metric locales).
   2. Sees a single 1-line dismissible banner: *"Paste or share a reel → adapt to your gym → Save to Hevy."* with **`[ Setup guide ]`** and **`[ × ]`**, plus 3 real public YouTube sample chips (**`▶ DL → Clean → OHP`**, **`▶ Hotel DB Push`**, **`▶ KB Around the World`**).
-  3. Tap **`▶ DL → Clean → OHP`** → Rack Sheet renders in `< 1s` (`Cached sample`, `$0`, `0` Gemini calls) with editable routine title, **`My Gym ▾`** switcher, numbered `01`–`03` rows, `🎥` video timestamps, and **`✦ New`** on the chained barbell complex.
-  4. Tap row `01` → expands the **Custom Exercise Preview Card** (`Barbell · Full Body · Shoulders · Hamstrings · Upper Back`, `Phases: Deadlift → Hang Clean → Overhead Press (pace)`, `Custom slots: 1 of 7 used`) and inline `−/+` steppers for sets, reps, and load.
+  3. Tap **`▶ DL → Clean → OHP`** → **Workout preview** renders in `< 1s` (`Cached sample`, `$0`, works offline) with a 1-time inline **`Where do you train?`** picker (**`Commercial · Hotel · Home · Office`** + `lb`/`kg` toggle).
+  4. Tap **`Hotel`** → re-adapts in `< 10ms` and displays **`⇄ Adapted for Hotel Gym · 3 changes ▾`** (expanding to `01 · BB DL → H.Clean → OHP → DB RDL → H.Clean → OHP`, etc.).
 - **Onboarding Guardrails:**
-  - Dismissing the first-run banner persists on-device (`localStorage` on Web/PWA, `AsyncStorage` on iOS/Android).
-  - Tapping **`⚙` → `Preferences` → `Replay tips`** (or **`Setup & Guide` → `Try sample reels`**) restores the first-run banner and sample chips anytime.
+  - Picking any preset or editing any station sets `gymConfirmedAt`, dismissing the 1-time preset strip permanently and marking `Setup & Guide` Step 2 **`✓`**.
+  - Tapping **`⚙` → `Preferences` → `Replay tips`** restores the tip strip and preset prompt inline without closing `Settings`.
 
 ---
 
@@ -45,12 +45,12 @@
 
 ---
 
-### `O-04` — AI Key Setup (`Free pool` vs `My key` vs `Off`)
-- **Goal:** Work out of the box at `$0` on the shared unbilled free pool while giving power users a 15-second path to attach their own free Google AI Studio key (or run `Off` in deterministic text-only mode).
+### `O-04` — AI Access (`Shared (free)` vs `My key` vs `Off`)
+- **Goal:** Work out of the box at `$0` on Shared (free) Gemini access while giving power users a 15-second path to attach their own free Google AI Studio key (or run `Off` in deterministic text-only mode).
 - **User Journey:**
-  1. **Default (`Free pool`):** Zero setup required—YouTube video analysis, uploaded `.mp4` clips (`≤ 25 MB`), and Gym Photo Scans run on the shared unbilled Gemini 4 pool (`$0.00` billing ceiling), with a 10-minute cooldown + automatic text/chapter fallback on HTTP `429`.
+  1. **Default (`Shared (free)`):** Zero setup required—YouTube video analysis, uploaded `.mp4` clips (`≤ 25 MB`), and Gym Photo Scans run on the shared unbilled Gemini 4 pool (`$0.00` billing ceiling), with staged progress (`Reading video… → Matching Hevy exercises… → Adapting to your gym…`), an instant **`Cancel`** button, a `95s` timeout fallback, and automatic boot self-repair if `My key` was saved without a key.
   2. **Adding a Personal Key (`My key` — Unlimited Free AI Studio Tier):**
-     - Open **`⚙` → `Preferences` → `AI Key` → `My key`** (or tap **`AI Key ⚙`** on any busy-pool toast, which jumps straight to `My key`).
+     - Open **`⚙` → `Preferences` → `AI access` → `My key`** (or tap **`Use my key`** / **`AI access ⚙`** on any busy-pool toast).
      - Follow the inline 3-step guide:
        1. Tap **`Get a free key ↗`** (`https://aistudio.google.com/apikey`).
        2. Create an API key on a free Google AI Studio project (no billing card needed).
@@ -93,6 +93,5 @@
 - [x] **Main workspace stays minimal:** Only `[R2R] ReelToRack` + `[⚙]` in the top bar and `Import · Routines · Gym` tabs—no multi-paragraph onboarding walls on primary screens.
 - [x] **Interactive 4-step `Setup & Guide` behind `⚙` (and 1-tap `Setup guide` on first-run strip):** Live `✓` checkmarks for Hevy OAuth, Gym Setup, AI Key, and Phone Share Sheet instructions on both Web/PWA and iOS/Android.
 - [x] **Viewport-safe scrollable modals:** `Settings` / `Setup & Guide` and `Save to Hevy` scroll cleanly on compact screens (`max-height: min(86vh, 680px)` on Web; `<ScrollView>` inside `<KeyboardAvoidingView>` on iOS/Android).
-- [x] **Zero lost drafts across OAuth:** Active Rack Sheet drafts survive Hevy OAuth redirects on both Web (`sessionStorage`) and iOS/Android (`AsyncStorage`) and auto-open `Save to Hevy` on return.
-- [x] **Complete sign-out revocation:** Both Web and Mobile call `POST /api/hevy/oauth/disconnect` to delete server-stored tokens alongside local session state.
-- [x] **Clear expectation before & after saving:** Pre-flight summary inside `Save to Hevy` states move/set/custom-exercise counts and reminds lifters to train & log sets in Hevy, followed by a platform-smart `Open Hevy` link + 1-tap `Undo`.
+- [x] **Zero lost or stale drafts:** Active unsaved Workout previews (`< 30 min` or returning from Hevy OAuth) survive OAuth redirects on both Web (`sessionStorage`) and iOS/Android (`AsyncStorage`), while saved or stale (`> 30 min`) drafts clear automatically so cold launches open clean.
+- [x] **Post-save lock & cap-aware pre-flight summary:** Pre-flight summary warns ahead of `7/7` custom slot fallbacks, `4/4` Free routine limits, and `150`-set caps; post-save marks **`✓ Saved to Hevy`** (`Start new import` + `Save again as copy…` guard + **1-Tap `Undo`**); and expired Hevy tokens surface **`Reconnect Hevy`** without losing the preview.

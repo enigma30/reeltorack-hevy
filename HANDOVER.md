@@ -6,12 +6,12 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-31T20:20:00-08:00`
-- **Active Phase:** **Production Live v1.2.1 (`T-000`..`T-042`: Interactive 4-Step `Setup & Guide` in `⚙`, Pre-Flight Hevy Save Summary, Mobile OAuth Draft Persistence, Server Sign-Out & Cross-Platform Onboarding CUJs)**
-- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00021`)
+- **Last Updated:** `2027-01-01T01:45:00-08:00`
+- **Active Phase:** **Production Live v1.3 (`T-000`..`T-057`: State Honesty, Post-Save Lock & Copy Guard, 1-Tap First-Import Gym Presets + Expandable Adaptation Summary, Accurate 4-Step Setup Checklist, Cap-Aware Pre-Flight Save Summary, Actionable Error Recovery & Offline Sample/Plan Fallback)**
+- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00022`)
 - **EAS Project:** `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`)
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
-- **Next Atomic Action:** Upload signed `.aab` (`versionCode: 10`, `dist-android/reeltorack-hevy-1.0.0-vc10.aab`) to Google Play Internal Testing and collect tester feedback.
+- **Next Atomic Action:** Upload signed `.aab` (`versionCode: 11`, `dist-android/reeltorack-hevy-1.0.0-vc11.aab`) to Google Play Internal Testing and collect tester feedback.
 
 ---
 
@@ -54,6 +54,12 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2027-01-01 01:45 PST` — Session #20 (v1.3 State Honesty, First-Run Gym Presets, Adaptation Summary, Accurate Setup Ticks & Cap-Aware Save Safety)
+- Completed all 15 v1.3 UX & CUJ tasks (`T-043`..`T-057`) across `@reeltorack/shared`, Web/PWA (`apps/web`), and Native iOS/Android (`mobile-expo`, `versionCode: 11`):
+  1. **State Honesty (`T-043`–`T-046`):** Added post-save `✓ Saved to Hevy` state locking primary save behind `Start new import` + `Save again as copy…` while clearing persisted drafts; scoped mobile cold-launch draft restore (`shouldRestorePersistedDraft` — OAuth return or `< 30m` unsaved only); and added client `AbortController` `Cancel` + `95s` timeout fallback + staged progress messages (`Reading video…` → `Matching Hevy exercises…` → `Adapting to your gym…`).
+  2. **First-Run Gym Value (`T-047`–`T-049`):** Added a 1-time inline `Where do you train?` 4-preset picker (`Commercial · Hotel · Home · Office` + `lb`/`kg` toggle) on first workout preview, an expandable `⇄ Adapted for [Gym] · N changes ▾` before → after summary row (`summarizeGymAdaptations`), and plain-language `Hotel Gym · 4 of 16 stations` chips.
+  3. **Setup Accuracy, Save Safety & Plain Copy (`T-050`–`T-057`):** Added `resolveSetupChecklist` (`X of 4 done`, `gymConfirmedAt`, standalone/native Step 4 `✓`, `44px` action chips, unified `Settings` modal title, non-closing `Replay tips`), `repairAiKeyModeOnBoot`, cap-aware `buildSavePreflightSummary` (`7/7` custom fallback, `4/4` routine warning, `150`-set block), `401 HEVY_AUTH_EXPIRED` + `mapErrorToRecoveryAction` (`Reconnect Hevy`, `Retry`, `Use my key`, `Paste text`), offline banner + `buildOfflineWorkoutFallback`, plain-language copy (`Workout preview`, `Shared (free)`, `AI access`), and locale unit inference (`60/60` Vitest tests, `20/20` `expo-doctor`).
 
 ### `2026-12-31 20:20 PST` — Session #19 (v1.2.1 Interactive 4-Step `Setup & Guide`, Pre-Flight Save Summary, Mobile OAuth Draft Continuity & Onboarding CUJ Playbook)
 - Completed `T-042` across Web/PWA (`apps/web`), Native iOS/Android (`mobile-expo`), and `docs/ONBOARDING_AND_CUJS.md`:
