@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AiSource,
+  applyDisableHardwareToGym,
   BRAND,
   buildOfflineWorkoutFallback,
   buildPresetGymForUnit,
@@ -21,13 +22,25 @@ import {
   mapErrorToRecoveryAction,
   QUICK_GYM_PRESET_OPTIONS,
   QuickGymPresetOption,
+  recommendGymExerciseAlternatives,
+  RecommendedExerciseAlternative,
   RecoveryActionKind,
   repairAiKeyModeOnBoot,
+  resolveMovementHardwareDisableOption,
   resolveSetupChecklist,
   shouldRestorePersistedDraft,
   summarizeGymAdaptations,
   VideoWorkoutExtract
 } from "@reeltorack/shared";
+
+interface ExistingHevyRoutineExerciseSummary {
+  index: number;
+  templateId: string;
+  title: string;
+  setCount: number;
+  repSummary: string;
+  weightKg: number | null;
+}
 
 interface ExistingHevyRoutineSummary {
   id: string;
@@ -36,6 +49,7 @@ interface ExistingHevyRoutineSummary {
   exerciseCount: number;
   totalSets?: number;
   updatedAt: string | null;
+  exercises?: ExistingHevyRoutineExerciseSummary[];
 }
 
 interface ExistingHevyFolderSummary {
@@ -506,10 +520,12 @@ export function ReelToRackStudio() {
   const [skipAdaptSlots, setSkipAdaptSlots] = useState<number[]>([]);
   const [customExTitles, setCustomExTitles] = useState<Record<number, string>>({});
   const [expandedSlotIdx, setExpandedSlotIdx] = useState<number | null>(null);
+  const [swapOpenSlotIdx, setSwapOpenSlotIdx] = useState<number | null>(null);
   const [editingSlotIdx, setEditingSlotIdx] = useState<number | null>(null);
   const [slotNameDraft, setSlotNameDraft] = useState("");
   const [showAddMoveBar, setShowAddMoveBar] = useState(false);
   const [addMoveInput, setAddMoveInput] = useState("");
+  const [pinnedTargetRoutineId, setPinnedTargetRoutineId] = useState<string | null>(null);
 
   // Save to Hevy Modal (2-option default; Replace revealed only when 4-routine cap hit)
   const [showSaveModal, setShowSaveModal] = useState(false);
@@ -520,9 +536,13 @@ export function ReelToRackStudio() {
   const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
   const [newFolderTitle, setNewFolderTitle] = useState("Workouts");
 
-  // Routines Rename
+  // Routines & Folders Management
   const [renamingRoutineId, setRenamingRoutineId] = useState<string | null>(null);
   const [routineNameDraft, setRoutineNameDraft] = useState("");
+  const [expandedRoutineId, setExpandedRoutineId] = useState<string | null>(null);
+  const [selectedFolderFilter, setSelectedFolderFilter] = useState<number | "all">("all");
+  const [showCreateFolderBar, setShowCreateFolderBar] = useState(false);
+  const [createFolderDraft, setCreateFolderDraft] = useState("");
 
   // Gym Add / Rename & Multi-Photo Scan
   const [showAddGym, setShowAddGym] = useState(false);
@@ -819,6 +839,7 @@ export function ReelToRackStudio() {
       setSkipAdaptSlots([]);
       setCustomExTitles({});
       setExpandedSlotIdx(null);
+      setSwapOpenSlotIdx(null);
       setEditingSlotIdx(null);
       setTitleTouched(false);
       setWorkoutTitle(cleanTitle);
@@ -1377,7 +1398,43 @@ export function ReelToRackStudio() {
     setSkipAdaptSlots(nextSkip);
     setCustomExTitles(nextTitles);
     setExpandedSlotIdx(null);
+    setSwapOpenSlotIdx(null);
     setEditingSlotIdx(null);
+    const nextExtract: VideoWorkoutExtract = { ...extract, movements: nextMovements };
+    await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles, nextSkip);
+  };
+
+  const handleSelectAlternative = async (
+    slotIdx: number,
+    alt: RecommendedExerciseAlternative
+  ) => {
+    if (!extract) return;
+    setSavedReceipt(null);
+    const nextMovements = extract.movements.map((m, idx) => {
+      if (idx !== slotIdx) return m;
+      const isDur = alt.exerciseType === "duration";
+      return {
+        ...m,
+        rawName: alt.title,
+        canonicalAliases: [alt.title.toLowerCase()],
+        requiredEquipmentCategory: alt.equipmentCategory,
+        specificHardwareTag: alt.specificHardwareTag,
+        exerciseType: alt.exerciseType,
+        isChainedComplex: Boolean(alt.isChainedComplex),
+        durationSeconds: isDur ? (m.durationSeconds ?? 60) : null,
+        repRange: isDur ? null : (m.repRange ?? { start: 8, end: 12 }),
+        prescribedLoad: alt.exerciseType === "weight_reps" ? m.prescribedLoad : null
+      };
+    });
+    const nextOverrides = { ...slotOverrides };
+    delete nextOverrides[slotIdx];
+    const nextTitles = { ...customExTitles };
+    delete nextTitles[slotIdx];
+    const nextSkip = skipAdaptSlots.filter((i) => i !== slotIdx);
+    setSlotOverrides(nextOverrides);
+    setCustomExTitles(nextTitles);
+    setSkipAdaptSlots(nextSkip);
+    setSwapOpenSlotIdx(null);
     const nextExtract: VideoWorkoutExtract = { ...extract, movements: nextMovements };
     await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles, nextSkip);
   };
@@ -1700,6 +1757,7 @@ export function ReelToRackStudio() {
         routineTitle: data.routineTitle ?? title,
         syncMode
       });
+      setPinnedTargetRoutineId(null);
       persistDraft(null);
       await refreshSession();
       setToast({
@@ -1796,6 +1854,83 @@ export function ReelToRackStudio() {
         status: 503,
         rawMessage: "Connection error renaming routine.",
         retryFn: () => void handleRenameRoutine(routineId)
+      });
+    }
+  };
+
+  const handleCreateFolder = async () => {
+    const clean = createFolderDraft.trim();
+    if (!clean) return;
+    setToast({ kind: "loading", text: "Creating folder..." });
+    try {
+      const res = await fetch("/api/hevy/folders", {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify({ title: clean })
+      });
+      const data = (await res.json()) as {
+        folderId?: number;
+        reasonCode?: string;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        showMappedErrorToast({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Could not create folder."
+        });
+        return;
+      }
+      setCreateFolderDraft("");
+      setShowCreateFolderBar(false);
+      await refreshSession();
+      if (typeof data.folderId === "number") {
+        setSelectedFolderFilter(data.folderId);
+      }
+      setToast({ kind: "success", text: data.message ?? `Created folder "${clean}"` });
+    } catch {
+      showMappedErrorToast({
+        status: 503,
+        rawMessage: "Connection error creating folder.",
+        retryFn: () => void handleCreateFolder()
+      });
+    }
+  };
+
+  const handleRemoveRoutineExercise = async (routineId: string, exerciseIdx: number) => {
+    setToast({ kind: "loading", text: "Updating routine..." });
+    try {
+      const res = await fetch("/api/hevy/routines/edit", {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify({ routineId, removeExerciseIndex: exerciseIdx })
+      });
+      const data = (await res.json()) as {
+        backupSnapshot?: StoredSnapshotItem;
+        reasonCode?: string;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        showMappedErrorToast({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Could not update routine."
+        });
+        return;
+      }
+      await refreshSession();
+      setToast({
+        kind: "success",
+        text: data.message ?? "Updated routine in Hevy",
+        undoSnapshot: data.backupSnapshot
+      });
+    } catch {
+      showMappedErrorToast({
+        status: 503,
+        rawMessage: "Connection error updating routine.",
+        retryFn: () => void handleRemoveRoutineExercise(routineId, exerciseIdx)
       });
     }
   };
@@ -2000,6 +2135,20 @@ export function ReelToRackStudio() {
   const routines = sessionState?.existingHevyRoutines ?? [];
   const folders = sessionState?.existingHevyFolders ?? [];
   const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f.title])), [folders]);
+  const pinnedTargetRoutine = useMemo(
+    () =>
+      pinnedTargetRoutineId
+        ? routines.find((r) => r.id === pinnedTargetRoutineId && !isProtectedRoutine(r)) ?? null
+        : null,
+    [pinnedTargetRoutineId, routines]
+  );
+  const filteredRoutines = useMemo(
+    () =>
+      selectedFolderFilter === "all"
+        ? routines
+        : routines.filter((r) => r.folderId === selectedFolderFilter),
+    [routines, selectedFolderFilter]
+  );
   const displayedGym = scanPreview ? scanPreview.draftGym : activeGym;
   const missingItems = useMemo(
     () => EQUIPMENT_GRID_ITEMS.filter((i) => !isEquipmentItemEnabled(displayedGym, i)),
@@ -2327,6 +2476,26 @@ export function ReelToRackStudio() {
 
               {sourceMode === "link" ? (
                 <>
+                  {pinnedTargetRoutine && (
+                    <div
+                      className="tip-strip"
+                      style={{ marginBottom: 8, borderColor: "var(--accent)" }}
+                    >
+                      <span>
+                        Adding exercises to <strong>{pinnedTargetRoutine.title}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        className="circle-btn"
+                        style={{ width: 24, height: 24, border: 0 }}
+                        aria-label="Clear target routine"
+                        onClick={() => setPinnedTargetRoutineId(null)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )}
+
                   <form className="link-bar" onSubmit={(e) => void handleImportUrl(e)} noValidate>
                     <input
                       type="url"
@@ -3070,6 +3239,17 @@ export function ReelToRackStudio() {
                               </div>
                             ) : (
                               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className={`pill-chip ${swapOpenSlotIdx === slot.slotIndex ? "active" : ""}`}
+                                  onClick={() =>
+                                    setSwapOpenSlotIdx(
+                                      swapOpenSlotIdx === slot.slotIndex ? null : slot.slotIndex
+                                    )
+                                  }
+                                >
+                                  {swapOpenSlotIdx === slot.slotIndex ? "Hide swaps" : "⇄ Swap"}
+                                </button>
                                 {(slot.gymSwapApplied || skipAdaptSlots.includes(slot.slotIndex)) && (
                                   <button
                                     type="button"
@@ -3152,6 +3332,66 @@ export function ReelToRackStudio() {
                                 )}
                               </div>
                             )}
+
+                            {swapOpenSlotIdx === slot.slotIndex && (() => {
+                              const alts = recommendGymExerciseAlternatives({
+                                movement: mov,
+                                currentDisplayName: slot.finalDisplayName,
+                                gym: activeGym,
+                                limit: 4
+                              });
+                              const disableOpt = resolveMovementHardwareDisableOption({
+                                movement: mov,
+                                currentDisplayName: slot.finalDisplayName,
+                                wasAdapted: Boolean(slot.gymSwapApplied),
+                                gym: activeGym
+                              });
+                              return (
+                                <div className="custom-ex-card" style={{ marginTop: 4 }}>
+                                  <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text-muted)" }}>
+                                    Alternatives for {activeGym.name} ($0 · instant)
+                                  </div>
+                                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                    {alts.map((alt) => (
+                                      <button
+                                        key={alt.title}
+                                        type="button"
+                                        className="pill-chip"
+                                        style={{ height: 32 }}
+                                        onClick={() =>
+                                          void handleSelectAlternative(slot.slotIndex, alt)
+                                        }
+                                      >
+                                        <span>{alt.title}</span>
+                                      </button>
+                                    ))}
+                                    {disableOpt && (
+                                      <button
+                                        type="button"
+                                        className="pill-chip"
+                                        style={{
+                                          height: 32,
+                                          borderColor: "var(--warn)",
+                                          color: "var(--warn)"
+                                        }}
+                                        onClick={() => {
+                                          setSwapOpenSlotIdx(null);
+                                          void saveGymUpdate(
+                                            applyDisableHardwareToGym(
+                                              activeGym,
+                                              disableOpt.hardwareKey
+                                            ),
+                                            true
+                                          );
+                                        }}
+                                      >
+                                        ✕ {disableOpt.buttonLabel}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </div>
                         )}
                       </div>
@@ -3247,13 +3487,21 @@ export function ReelToRackStudio() {
                       className="primary-pill-btn"
                       disabled={!isOnline}
                       onClick={() => {
-                        setSyncMode("create");
-                        setShowReplaceOption(false);
-                        setTargetRoutineId(null);
+                        if (pinnedTargetRoutine) {
+                          setSyncMode("append");
+                          setShowReplaceOption(false);
+                          setTargetRoutineId(pinnedTargetRoutine.id);
+                        } else {
+                          setSyncMode("create");
+                          setShowReplaceOption(false);
+                          setTargetRoutineId(null);
+                        }
                         setShowSaveModal(true);
                       }}
                     >
-                      Save to Hevy
+                      {pinnedTargetRoutine
+                        ? `Add to "${pinnedTargetRoutine.title}"`
+                        : "Save to Hevy"}
                     </button>
                   ) : (
                     <a href="/api/hevy/oauth/start" className="primary-pill-btn">
@@ -3296,110 +3544,246 @@ export function ReelToRackStudio() {
 
             {!isConnected ? (
               <div className="quiet-empty">
-                <div>Connect Hevy to view, rename, or add exercises into your routines.</div>
+                <div>Connect Hevy to view, rename, organize folders, or add reels into routines.</div>
                 <a href="/api/hevy/oauth/start" className="primary-pill-btn" style={{ maxWidth: 240 }}>
                   Connect Hevy
                 </a>
               </div>
-            ) : routines.length === 0 ? (
-              <div className="quiet-empty">
-                <div>No routines in Hevy yet.</div>
-                <button
-                  type="button"
-                  className="pill-chip primary"
-                  onClick={() => setActiveTab("import")}
-                >
-                  Import a workout
-                </button>
-              </div>
             ) : (
-              <div className="exercise-rows">
-                {routines.map((r) => {
-                  const locked = isProtectedRoutine(r);
-                  const folder = r.folderId ? folderMap.get(r.folderId) : null;
-                  return (
-                    <div key={r.id} className="exercise-row">
-                      {renamingRoutineId === r.id ? (
-                        <div style={{ display: "flex", gap: 6 }}>
-                          <input
-                            type="text"
-                            className="input-box"
-                            style={{ height: 38 }}
-                            value={routineNameDraft}
-                            onChange={(e) => setRoutineNameDraft(e.target.value)}
-                          />
-                          <button
-                            type="button"
-                            className="pill-chip primary"
-                            onClick={() => void handleRenameRoutine(r.id)}
-                          >
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            className="circle-btn"
-                            onClick={() => setRenamingRoutineId(null)}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="exercise-main" style={{ cursor: "default" }}>
-                          <div className="rack-num">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                              <rect x="3" y="4" width="18" height="6" rx="1.5" />
-                              <rect x="3" y="14" width="18" height="6" rx="1.5" />
-                            </svg>
-                          </div>
-                          <div className="ex-body">
-                            <div className="ex-name">{r.title}</div>
-                            <div className="ex-meta tnum">
-                              <span>
-                                {r.exerciseCount} exercises · {r.totalSets ?? 0}/
-                                {HEVY_MAX_SETS_PER_ROUTINE} sets
-                              </span>
-                              {folder && <span className="mini-badge">{folder}</span>}
-                              {locked && <span className="mini-badge adapted">Protected</span>}
-                            </div>
-                          </div>
+              <>
+                {/* Folder Filter & Create Folder Bar */}
+                <div className="filter-pills" style={{ marginTop: 4, marginBottom: 8 }}>
+                  <button
+                    type="button"
+                    className={`pill-chip ${selectedFolderFilter === "all" ? "active" : ""}`}
+                    onClick={() => setSelectedFolderFilter("all")}
+                  >
+                    All ({routines.length})
+                  </button>
+                  {folders.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      className={`pill-chip ${selectedFolderFilter === f.id ? "active" : ""}`}
+                      onClick={() => setSelectedFolderFilter(f.id)}
+                    >
+                      {f.title}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className={`pill-chip ${showCreateFolderBar ? "active" : ""}`}
+                    onClick={() => setShowCreateFolderBar((v) => !v)}
+                  >
+                    + Folder
+                  </button>
+                </div>
 
-                          <div style={{ display: "flex", gap: 6 }}>
-                            {plan && !locked && (
+                {showCreateFolderBar && (
+                  <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+                    <input
+                      type="text"
+                      className="input-box"
+                      style={{ height: 38 }}
+                      placeholder="New Hevy folder name (e.g. Main Split, Travel)"
+                      value={createFolderDraft}
+                      onChange={(e) => setCreateFolderDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleCreateFolder();
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="pill-chip primary"
+                      onClick={() => void handleCreateFolder()}
+                    >
+                      Create
+                    </button>
+                    <button
+                      type="button"
+                      className="circle-btn"
+                      onClick={() => {
+                        setShowCreateFolderBar(false);
+                        setCreateFolderDraft("");
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+
+                {filteredRoutines.length === 0 ? (
+                  <div className="quiet-empty">
+                    <div>
+                      {routines.length === 0
+                        ? "No routines in Hevy yet."
+                        : "No routines in this folder yet."}
+                    </div>
+                    <button
+                      type="button"
+                      className="pill-chip primary"
+                      onClick={() => setActiveTab("import")}
+                    >
+                      Import a workout
+                    </button>
+                  </div>
+                ) : (
+                  <div className="exercise-rows">
+                    {filteredRoutines.map((r) => {
+                      const locked = isProtectedRoutine(r);
+                      const folder = r.folderId ? folderMap.get(r.folderId) : null;
+                      const expanded = expandedRoutineId === r.id;
+                      return (
+                        <div key={r.id} className="exercise-row">
+                          {renamingRoutineId === r.id ? (
+                            <div style={{ display: "flex", gap: 6 }}>
+                              <input
+                                type="text"
+                                className="input-box"
+                                style={{ height: 38 }}
+                                value={routineNameDraft}
+                                onChange={(e) => setRoutineNameDraft(e.target.value)}
+                              />
                               <button
                                 type="button"
-                                className="pill-chip active"
-                                title="Add current workout exercises"
-                                onClick={() => {
-                                  setSyncMode("append");
-                                  setTargetRoutineId(r.id);
-                                  setShowSaveModal(true);
-                                }}
+                                className="pill-chip primary"
+                                onClick={() => void handleRenameRoutine(r.id)}
                               >
-                                + Add
+                                Save
                               </button>
-                            )}
-                            {!locked && (
                               <button
                                 type="button"
                                 className="circle-btn"
-                                aria-label={`Rename ${r.title}`}
-                                onClick={() => {
-                                  setRenamingRoutineId(r.id);
-                                  setRoutineNameDraft(r.title);
-                                }}
+                                onClick={() => setRenamingRoutineId(null)}
                               >
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                  <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                                </svg>
+                                ×
                               </button>
-                            )}
-                          </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div
+                                className="exercise-main"
+                                onClick={() =>
+                                  setExpandedRoutineId(expanded ? null : r.id)
+                                }
+                              >
+                                <div className="rack-num">
+                                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <rect x="3" y="4" width="18" height="6" rx="1.5" />
+                                    <rect x="3" y="14" width="18" height="6" rx="1.5" />
+                                  </svg>
+                                </div>
+                                <div className="ex-body">
+                                  <div className="ex-name">{r.title}</div>
+                                  <div className="ex-meta tnum">
+                                    <span>
+                                      {r.exerciseCount} exercises · {r.totalSets ?? 0}/
+                                      {HEVY_MAX_SETS_PER_ROUTINE} sets
+                                    </span>
+                                    {folder && <span className="mini-badge">{folder}</span>}
+                                    {locked && <span className="mini-badge adapted">Protected</span>}
+                                  </div>
+                                </div>
+
+                                <div
+                                  style={{ display: "flex", gap: 6, alignItems: "center" }}
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {!locked && (
+                                    <button
+                                      type="button"
+                                      className={`pill-chip ${plan ? "active" : ""}`}
+                                      title={
+                                        plan
+                                          ? "Add current workout exercises"
+                                          : "Import a reel into this routine"
+                                      }
+                                      onClick={() => {
+                                        if (plan) {
+                                          setSyncMode("append");
+                                          setTargetRoutineId(r.id);
+                                          setShowSaveModal(true);
+                                        } else {
+                                          setPinnedTargetRoutineId(r.id);
+                                          setSourceMode("link");
+                                          setActiveTab("import");
+                                        }
+                                      }}
+                                    >
+                                      {plan ? "+ Add" : "+ Add reel"}
+                                    </button>
+                                  )}
+                                  {!locked && (
+                                    <button
+                                      type="button"
+                                      className="circle-btn"
+                                      aria-label={`Rename ${r.title}`}
+                                      onClick={() => {
+                                        setRenamingRoutineId(r.id);
+                                        setRoutineNameDraft(r.title);
+                                      }}
+                                    >
+                                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                      </svg>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {expanded && r.exercises && r.exercises.length > 0 && (
+                                <div className="ex-drawer">
+                                  {r.exercises.map((ex) => {
+                                    const wt = formatWeight(ex.weightKg, activeGym.unitSystem);
+                                    return (
+                                      <div
+                                        key={`${r.id}-${ex.index}`}
+                                        style={{
+                                          display: "flex",
+                                          alignItems: "center",
+                                          justifyContent: "space-between",
+                                          gap: 8,
+                                          fontSize: 12.5
+                                        }}
+                                      >
+                                        <div style={{ minWidth: 0 }}>
+                                          <strong>
+                                            {String(ex.index + 1).padStart(2, "0")}
+                                          </strong>{" "}
+                                          · {ex.title}{" "}
+                                          <span style={{ color: "var(--text-muted)" }}>
+                                            ({ex.repSummary}
+                                            {wt ? ` · ${wt}` : ""})
+                                          </span>
+                                        </div>
+                                        {!locked && r.exerciseCount > 1 && (
+                                          <button
+                                            type="button"
+                                            className="pill-chip danger"
+                                            style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
+                                            onClick={() =>
+                                              void handleRemoveRoutineExercise(r.id, ex.index)
+                                            }
+                                          >
+                                            Remove
+                                          </button>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </section>
         )}
@@ -3807,6 +4191,30 @@ export function ReelToRackStudio() {
               ))}
             </div>
 
+            {/* 1-Time Quick Gym Type Picker when visiting Gym tab before confirming */}
+            {!gymConfirmedAt && (
+              <div className="quick-preset-strip" style={{ marginTop: 10 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                  Start from a gym preset (or customize below):
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {QUICK_GYM_PRESET_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`pill-chip ${
+                        activeGym.name.toLowerCase() === opt.gymName.toLowerCase() ? "active" : ""
+                      }`}
+                      style={{ height: 32 }}
+                      onClick={() => void handleApplyQuickPreset(opt)}
+                    >
+                      {opt.chipLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* 16-Tile Visual Equipment Grid */}
             <div
               style={{
@@ -3816,7 +4224,7 @@ export function ReelToRackStudio() {
                 marginTop: 16
               }}
             >
-              EQUIPMENT
+              EQUIPMENT · TAP TO MARK UNAVAILABLE OR NOT YOUR STYLE
             </div>
             <div className="equip-grid">
               {EQUIPMENT_GRID_ITEMS.map((item) => {

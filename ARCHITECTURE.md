@@ -50,7 +50,10 @@ reeltorack-hevy/
 │           │       ├── hevy/oauth/start/route.ts    # CSRF state cookie + redirect to hevy.com/oauth/authorize
 │           │       ├── hevy/oauth/callback/route.ts # Code exchange at hevy.com/api/token -> rtr_hevy_tokens
 │           │       ├── hevy/oauth/disconnect/route.ts
-│           │       ├── hevy/routines/sync/route.ts  # Folder check + POST custom templates + POST /v1/routines + snapshot
+│           │       ├── hevy/folders/route.ts        # Create/ensure Hevy routine folder from Routines tab
+│           │       ├── hevy/routines/sync/route.ts  # Folder check + POST custom templates + POST/PUT routines + snapshot
+│           │       ├── hevy/routines/edit/route.ts  # Remove exercise from routine (with "All" lock + 1-Tap Undo)
+│           │       ├── hevy/routines/rename/route.ts
 │           │       ├── hevy/routines/undo/route.ts  # 1-Tap PUT /v1/routines/{id} restore from rtr_snapshots
 │           │       └── hevy/webhook/                # HMAC Hevy-Signature verify + Double Progression + /simulate
 │           ├── components/

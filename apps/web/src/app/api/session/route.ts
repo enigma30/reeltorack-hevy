@@ -36,7 +36,29 @@ export async function GET() {
     folderId: r.folder_id ?? null,
     exerciseCount: r.exercises.length,
     totalSets: r.exercises.reduce((sum, ex) => sum + (ex.sets?.length ?? 0), 0),
-    updatedAt: r.updated_at ?? null
+    updatedAt: r.updated_at ?? null,
+    exercises: r.exercises.map((ex, idx) => {
+      const workingSets = (ex.sets ?? []).filter((s) => s.type !== "warmup");
+      const count = workingSets.length || ex.sets?.length || 0;
+      const firstSet = workingSets[0] ?? ex.sets?.[0];
+      const repSummary = firstSet?.duration_seconds
+        ? `${count} × ${firstSet.duration_seconds}s`
+        : firstSet?.rep_range?.start &&
+            firstSet?.rep_range?.end &&
+            firstSet.rep_range.start !== firstSet.rep_range.end
+          ? `${count} × ${firstSet.rep_range.start}–${firstSet.rep_range.end}`
+          : firstSet?.reps
+            ? `${count} × ${firstSet.reps}`
+            : `${ex.sets?.length ?? 0} sets`;
+      return {
+        index: idx,
+        templateId: ex.exercise_template_id,
+        title: ex.title || ex.exercise_template_id,
+        setCount: ex.sets?.length ?? 0,
+        repSummary,
+        weightKg: firstSet?.weight_kg ?? null
+      };
+    })
   }));
 
   const existingHevyFolders = liveFolders.map((f) => ({

@@ -209,6 +209,15 @@
 - [x] **`T-058` v1.3.1 Post-Audit Lifecycle, Offline Recompile, Platform-Honest Step 4 & Per-Slot `Keep original` Override (`versionCode: 12`)**
   - **Files:** `packages/shared/src/cuj-state.ts`, `packages/shared/test/cuj-state.test.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`, `mobile-expo/app.json`
   - **Verified:** `pnpm -r typecheck && pnpm test && pnpm build:web && (cd mobile-expo && npm run typecheck && npx @expo/agent-cli doctor)` (`61/61` Vitest tests, `20/20` `expo-doctor`, Cloud Run `reeltorack-hevy-00023-plh`, iPhone 18 Pro + Android 14 simulator verification)
+- [x] **`T-059` `$0` Deterministic Exercise Alternatives (`⇄ Swap`) & Inline `"No [Equipment] at [Gym]"` Toggle**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `packages/shared/test/cuj-state.test.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`recommendGymExerciseAlternatives` & `resolveMovementHardwareDisableOption`)
+- [x] **`T-060` Full Routine & Folder Management on `Routines` Tab (`+ Folder`, Expandable Exercises, `Remove` + Undo, `+ Add reel` Pre-Targeting)**
+  - **Files:** `apps/web/src/app/api/session/route.ts`, `apps/web/src/app/api/hevy/folders/route.ts`, `apps/web/src/app/api/hevy/routines/edit/route.ts`, `apps/web/test/api-routes.test.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`63/63` Vitest tests) + `pnpm build:web` (`24/24` routes)
+- [x] **`T-061` Regular-Gym vs. Different-Gym First-Run Onboarding Parity (`Gym` Tab Presets + Style/Equipment Guidance & `versionCode: 13`)**
+  - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`, `mobile-expo/app.json`, `FEATURES.md`, `ARCHITECTURE.md`, `docs/ONBOARDING_AND_CUJS.md`, `HANDOVER.md`
+  - **Verified:** `pnpm -r typecheck && pnpm test && pnpm build:web && (cd mobile-expo && npm run typecheck && npx @expo/agent-cli doctor)`
 
 ---
 

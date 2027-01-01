@@ -1086,3 +1086,780 @@ export function buildPresetGymForUnit(
     scanNotes: [...base.scanNotes]
   };
 }
+
+/**
+ * T-059 ($0 Deterministic Exercise Alternatives & Inline Hardware Disable):
+ * Recommends up to 4 biomechanically matched, gym-compatible alternative exercises in <1ms with zero AI calls.
+ */
+export interface RecommendedExerciseAlternative {
+  title: string;
+  equipmentCategory: GymProfile["availableCategories"][number];
+  specificHardwareTag: ExtractedMovement["specificHardwareTag"];
+  exerciseType: "weight_reps" | "bodyweight_reps" | "duration";
+  isChainedComplex?: boolean;
+  tagLabel: string;
+}
+
+export interface MovementHardwareDisableOption {
+  hardwareKey:
+    | "barbell_olympic"
+    | "ez_curl_bar"
+    | "adjustable_bench"
+    | "smith_machine"
+    | "dual_adjustable_cable"
+    | "lat_pulldown_station"
+    | "seated_row_cable"
+    | "pec_deck_fly"
+    | "leg_press"
+    | "hack_or_pendulum_squat"
+    | "leg_extension_curl"
+    | "pullup_bar"
+    | "dip_bars"
+    | "kettlebell"
+    | "dumbbell";
+  stationLabel: string;
+  buttonLabel: string;
+}
+
+interface CandidateAltDef extends RecommendedExerciseAlternative {
+  needsBench?: boolean;
+}
+
+const DETERMINISTIC_ALT_POOLS: Readonly<Record<string, readonly CandidateAltDef[]>> = {
+  carry_or_complex: [
+    {
+      title: "DB RDL → H.Clean → OHP",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      isChainedComplex: true,
+      tagLabel: "Dumbbell complex"
+    },
+    {
+      title: "KB Clean → Squat → Press",
+      equipmentCategory: "kettlebell",
+      specificHardwareTag: "kettlebell",
+      exerciseType: "weight_reps",
+      isChainedComplex: true,
+      tagLabel: "Kettlebell complex"
+    },
+    {
+      title: "DB Thruster + Row Flow",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      isChainedComplex: true,
+      tagLabel: "Dumbbell complex"
+    },
+    {
+      title: "BB DL → H.Clean → OHP",
+      equipmentCategory: "barbell",
+      specificHardwareTag: "barbell_olympic",
+      exerciseType: "weight_reps",
+      isChainedComplex: true,
+      tagLabel: "Barbell complex"
+    },
+    {
+      title: "Burpee + Squat + Push-Up Flow",
+      equipmentCategory: "none",
+      specificHardwareTag: "bodyweight",
+      exerciseType: "bodyweight_reps",
+      isChainedComplex: true,
+      tagLabel: "Bodyweight complex"
+    }
+  ],
+  horizontal_push: [
+    {
+      title: "Incline Bench Press (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      needsBench: true,
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Bench Press (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      needsBench: true,
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Chest Fly (Cable)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      exerciseType: "weight_reps",
+      tagLabel: "Cable"
+    },
+    {
+      title: "Bench Press (Barbell)",
+      equipmentCategory: "barbell",
+      specificHardwareTag: "barbell_olympic",
+      exerciseType: "weight_reps",
+      needsBench: true,
+      tagLabel: "Barbell"
+    },
+    {
+      title: "Butterfly (Pec Deck)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "pec_deck_fly",
+      exerciseType: "weight_reps",
+      tagLabel: "Machine"
+    },
+    {
+      title: "Chest Dip",
+      equipmentCategory: "none",
+      specificHardwareTag: "dip_bars",
+      exerciseType: "bodyweight_reps",
+      tagLabel: "Bodyweight"
+    },
+    {
+      title: "Push Up",
+      equipmentCategory: "none",
+      specificHardwareTag: "bodyweight",
+      exerciseType: "bodyweight_reps",
+      tagLabel: "Bodyweight"
+    }
+  ],
+  vertical_push: [
+    {
+      title: "Shoulder Press (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Overhead Press (Barbell)",
+      equipmentCategory: "barbell",
+      specificHardwareTag: "barbell_olympic",
+      exerciseType: "weight_reps",
+      tagLabel: "Barbell"
+    },
+    {
+      title: "Lateral Raise (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Lateral Raise (Cable)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      exerciseType: "weight_reps",
+      tagLabel: "Cable"
+    },
+    {
+      title: "Push Up",
+      equipmentCategory: "none",
+      specificHardwareTag: "bodyweight",
+      exerciseType: "bodyweight_reps",
+      tagLabel: "Bodyweight"
+    }
+  ],
+  lateral_delt: [
+    {
+      title: "Lateral Raise (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Lateral Raise (Cable)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      exerciseType: "weight_reps",
+      tagLabel: "Cable"
+    },
+    {
+      title: "Shoulder Press (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Face Pull",
+      equipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      exerciseType: "weight_reps",
+      tagLabel: "Cable"
+    }
+  ],
+  rear_delt: [
+    {
+      title: "Face Pull",
+      equipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      exerciseType: "weight_reps",
+      tagLabel: "Cable"
+    },
+    {
+      title: "Rear Delt Reverse Fly (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Rear Delt Reverse Fly (Cable)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      exerciseType: "weight_reps",
+      tagLabel: "Cable"
+    },
+    {
+      title: "Rear Delt Reverse Fly (Machine)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "pec_deck_fly",
+      exerciseType: "weight_reps",
+      tagLabel: "Machine"
+    }
+  ],
+  elbow_extension: [
+    {
+      title: "Triceps Rope Pushdown",
+      equipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      exerciseType: "weight_reps",
+      tagLabel: "Cable"
+    },
+    {
+      title: "Overhead Triceps Extension (Cable)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      exerciseType: "weight_reps",
+      tagLabel: "Cable"
+    },
+    {
+      title: "Triceps Extension (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Skullcrusher (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      needsBench: true,
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Skullcrusher (Barbell)",
+      equipmentCategory: "barbell",
+      specificHardwareTag: "ez_curl_bar",
+      exerciseType: "weight_reps",
+      needsBench: true,
+      tagLabel: "EZ-Bar"
+    },
+    {
+      title: "Chest Dip",
+      equipmentCategory: "none",
+      specificHardwareTag: "dip_bars",
+      exerciseType: "bodyweight_reps",
+      tagLabel: "Bodyweight"
+    },
+    {
+      title: "Push Up",
+      equipmentCategory: "none",
+      specificHardwareTag: "bodyweight",
+      exerciseType: "bodyweight_reps",
+      tagLabel: "Bodyweight"
+    }
+  ],
+  elbow_flexion: [
+    {
+      title: "Bicep Curl (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Hammer Curl (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Incline Curl (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      needsBench: true,
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Bicep Curl (Cable)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      exerciseType: "weight_reps",
+      tagLabel: "Cable"
+    },
+    {
+      title: "EZ Bar Biceps Curl",
+      equipmentCategory: "barbell",
+      specificHardwareTag: "ez_curl_bar",
+      exerciseType: "weight_reps",
+      tagLabel: "EZ-Bar"
+    },
+    {
+      title: "Chin Up",
+      equipmentCategory: "none",
+      specificHardwareTag: "pullup_bar",
+      exerciseType: "bodyweight_reps",
+      tagLabel: "Bodyweight"
+    }
+  ],
+  vertical_pull: [
+    {
+      title: "Lat Pulldown (Cable)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "lat_pulldown_station",
+      exerciseType: "weight_reps",
+      tagLabel: "Machine"
+    },
+    {
+      title: "Pull Up",
+      equipmentCategory: "none",
+      specificHardwareTag: "pullup_bar",
+      exerciseType: "bodyweight_reps",
+      tagLabel: "Bodyweight"
+    },
+    {
+      title: "Chin Up",
+      equipmentCategory: "none",
+      specificHardwareTag: "pullup_bar",
+      exerciseType: "bodyweight_reps",
+      tagLabel: "Bodyweight"
+    },
+    {
+      title: "Pullover (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      needsBench: true,
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Dumbbell Row",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    }
+  ],
+  horizontal_pull: [
+    {
+      title: "Chest Supported Incline Row (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      needsBench: true,
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Dumbbell Row",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Seated Cable Row - Bar Grip",
+      equipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      exerciseType: "weight_reps",
+      tagLabel: "Cable"
+    },
+    {
+      title: "Bent Over Row (Barbell)",
+      equipmentCategory: "barbell",
+      specificHardwareTag: "barbell_olympic",
+      exerciseType: "weight_reps",
+      tagLabel: "Barbell"
+    },
+    {
+      title: "Pull Up",
+      equipmentCategory: "none",
+      specificHardwareTag: "pullup_bar",
+      exerciseType: "bodyweight_reps",
+      tagLabel: "Bodyweight"
+    }
+  ],
+  knee_dominant: [
+    {
+      title: "Goblet Squat",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Bulgarian Split Squat",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Leg Press (Machine)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "leg_press",
+      exerciseType: "weight_reps",
+      tagLabel: "Machine"
+    },
+    {
+      title: "Hack Squat (Machine)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "hack_or_pendulum_squat",
+      exerciseType: "weight_reps",
+      tagLabel: "Machine"
+    },
+    {
+      title: "Squat (Smith Machine)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "smith_machine",
+      exerciseType: "weight_reps",
+      tagLabel: "Smith"
+    },
+    {
+      title: "Squat (Barbell)",
+      equipmentCategory: "barbell",
+      specificHardwareTag: "barbell_olympic",
+      exerciseType: "weight_reps",
+      tagLabel: "Barbell"
+    },
+    {
+      title: "Leg Extension (Machine)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "leg_extension_curl",
+      exerciseType: "weight_reps",
+      tagLabel: "Machine"
+    }
+  ],
+  hip_dominant: [
+    {
+      title: "Romanian Deadlift (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Single Leg Romanian Deadlift (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Romanian Deadlift (Barbell)",
+      equipmentCategory: "barbell",
+      specificHardwareTag: "barbell_olympic",
+      exerciseType: "weight_reps",
+      tagLabel: "Barbell"
+    },
+    {
+      title: "Seated Leg Curl (Machine)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "leg_extension_curl",
+      exerciseType: "weight_reps",
+      tagLabel: "Machine"
+    },
+    {
+      title: "Kettlebell Swing",
+      equipmentCategory: "kettlebell",
+      specificHardwareTag: "kettlebell",
+      exerciseType: "weight_reps",
+      tagLabel: "Kettlebell"
+    },
+    {
+      title: "Hip Thrust (Barbell)",
+      equipmentCategory: "barbell",
+      specificHardwareTag: "barbell_olympic",
+      exerciseType: "weight_reps",
+      tagLabel: "Barbell"
+    }
+  ],
+  calf: [
+    {
+      title: "Standing Calf Raise (Dumbbell)",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Standing Calf Raise (Machine)",
+      equipmentCategory: "machine",
+      specificHardwareTag: "smith_machine",
+      exerciseType: "weight_reps",
+      tagLabel: "Machine"
+    }
+  ],
+  core: [
+    {
+      title: "Cable Crunch",
+      equipmentCategory: "machine",
+      specificHardwareTag: "dual_adjustable_cable",
+      exerciseType: "weight_reps",
+      tagLabel: "Cable"
+    },
+    {
+      title: "Hanging Leg Raise",
+      equipmentCategory: "none",
+      specificHardwareTag: "pullup_bar",
+      exerciseType: "bodyweight_reps",
+      tagLabel: "Bodyweight"
+    },
+    {
+      title: "KB Around the World",
+      equipmentCategory: "kettlebell",
+      specificHardwareTag: "kettlebell",
+      exerciseType: "weight_reps",
+      tagLabel: "Kettlebell"
+    },
+    {
+      title: "DB Around the World",
+      equipmentCategory: "dumbbell",
+      specificHardwareTag: "dumbbell",
+      exerciseType: "weight_reps",
+      tagLabel: "Dumbbell"
+    },
+    {
+      title: "Plank",
+      equipmentCategory: "none",
+      specificHardwareTag: "bodyweight",
+      exerciseType: "duration",
+      tagLabel: "Timed"
+    }
+  ]
+};
+
+function isCandidateSupportedByGym(c: CandidateAltDef, gym: GymProfile): boolean {
+  if (c.needsBench && !gym.specificHardware.adjustable_bench) return false;
+  if (c.equipmentCategory !== "none" && !gym.availableCategories.includes(c.equipmentCategory)) {
+    return false;
+  }
+  switch (c.specificHardwareTag) {
+    case "bodyweight":
+      return true;
+    case "dumbbell":
+      return gym.availableCategories.includes("dumbbell") && gym.increments.dumbbellMax > 0;
+    case "kettlebell":
+      return gym.availableCategories.includes("kettlebell");
+    case "plate":
+      return gym.availableCategories.includes("plate") || gym.specificHardware.barbell_olympic;
+    case "resistance_band":
+      return gym.availableCategories.includes("resistance_band");
+    default:
+      return Boolean(gym.specificHardware[c.specificHardwareTag]);
+  }
+}
+
+function inferPatternBucket(movement: {
+  rawName?: string;
+  movementPattern?: string;
+  primaryMuscle?: string;
+  isChainedComplex?: boolean;
+}, currentDisplayName: string): string {
+  const combined = `${movement.rawName ?? ""} ${currentDisplayName}`.toLowerCase();
+  if (
+    movement.isChainedComplex ||
+    movement.movementPattern === "carry_or_complex" ||
+    /→|->|\bcomplex\b|\bflow\b/.test(combined)
+  ) {
+    return "carry_or_complex";
+  }
+  if (movement.movementPattern && DETERMINISTIC_ALT_POOLS[movement.movementPattern]) {
+    return movement.movementPattern;
+  }
+  if (/lateral\s+raise/.test(combined)) return "lateral_delt";
+  if (/face\s+pull|rear\s+delt|reverse\s+fly/.test(combined)) return "rear_delt";
+  if (/pulldown|pull[-\s]?up|chin[-\s]?up|pullover/.test(combined)) return "vertical_pull";
+  switch (movement.primaryMuscle) {
+    case "chest":
+      return "horizontal_push";
+    case "shoulders":
+      return "vertical_push";
+    case "triceps":
+      return "elbow_extension";
+    case "biceps":
+    case "forearms":
+      return "elbow_flexion";
+    case "lats":
+      return "vertical_pull";
+    case "upper_back":
+    case "traps":
+      return "horizontal_pull";
+    case "quadriceps":
+      return "knee_dominant";
+    case "hamstrings":
+    case "glutes":
+    case "lower_back":
+      return "hip_dominant";
+    case "calves":
+      return "calf";
+    case "abdominals":
+      return "core";
+    default:
+      return "horizontal_push";
+  }
+}
+
+export function recommendGymExerciseAlternatives(params: {
+  movement: {
+    rawName?: string;
+    movementPattern?: string;
+    primaryMuscle?: string;
+    isChainedComplex?: boolean;
+  };
+  currentDisplayName: string;
+  gym: GymProfile;
+  limit?: number;
+}): RecommendedExerciseAlternative[] {
+  const limit = params.limit ?? 4;
+  const bucket = inferPatternBucket(params.movement, params.currentDisplayName);
+  const pool = DETERMINISTIC_ALT_POOLS[bucket] ?? DETERMINISTIC_ALT_POOLS.horizontal_push!;
+  const normCurrent = cleanArrowGlyphs(params.currentDisplayName).trim().toLowerCase();
+  const normRaw = cleanArrowGlyphs(params.movement.rawName ?? "").trim().toLowerCase();
+
+  const matches: RecommendedExerciseAlternative[] = [];
+  for (const cand of pool) {
+    const normCand = cleanArrowGlyphs(cand.title).trim().toLowerCase();
+    if (normCand === normCurrent) continue;
+    if (!isCandidateSupportedByGym(cand, params.gym)) continue;
+    const { needsBench: _nb, ...clean } = cand;
+    // Put non-raw alternatives ahead if rawName == currentDisplayName, otherwise allow switching to another valid move
+    if (normCand === normRaw && normRaw === normCurrent) continue;
+    matches.push(clean);
+    if (matches.length >= limit) break;
+  }
+  return matches;
+}
+
+const HARDWARE_LABELS: Readonly<
+  Record<MovementHardwareDisableOption["hardwareKey"], string>
+> = {
+  barbell_olympic: "Olympic Barbell",
+  ez_curl_bar: "EZ-Curl Bar",
+  adjustable_bench: "Bench",
+  smith_machine: "Smith Machine",
+  dual_adjustable_cable: "Cable Crossover",
+  lat_pulldown_station: "Lat Pulldown",
+  seated_row_cable: "Seated Cable Row",
+  pec_deck_fly: "Pec Deck / Fly",
+  leg_press: "Leg Press",
+  hack_or_pendulum_squat: "Hack / Pendulum",
+  leg_extension_curl: "Leg Ext / Curl",
+  pullup_bar: "Pull-Up Bar",
+  dip_bars: "Dip Bars",
+  kettlebell: "Kettlebells",
+  dumbbell: "Dumbbells"
+};
+
+export function resolveMovementHardwareDisableOption(params: {
+  movement: {
+    rawName?: string;
+    specificHardwareTag?: string;
+    requiredEquipmentCategory?: string;
+  };
+  currentDisplayName: string;
+  wasAdapted?: boolean;
+  gym: GymProfile;
+}): MovementHardwareDisableOption | null {
+  if (params.wasAdapted) return null;
+  const combined = `${params.currentDisplayName} ${params.movement.rawName ?? ""}`.toLowerCase();
+  let key: MovementHardwareDisableOption["hardwareKey"] | null = null;
+
+  const tag = params.movement.specificHardwareTag;
+  if (tag && tag in HARDWARE_LABELS) {
+    key = tag as MovementHardwareDisableOption["hardwareKey"];
+  } else if (/\bez[-\s]?bar\b/.test(combined)) {
+    key = "ez_curl_bar";
+  } else if (/\bsmith\b/.test(combined)) {
+    key = "smith_machine";
+  } else if (/\bhack\s+squat|pendulum\b/.test(combined)) {
+    key = "hack_or_pendulum_squat";
+  } else if (/\bleg\s+press\b/.test(combined)) {
+    key = "leg_press";
+  } else if (/\bleg\s+(extension|curl)\b/.test(combined)) {
+    key = "leg_extension_curl";
+  } else if (/\bpec\s+deck|butterfly\b/.test(combined)) {
+    key = "pec_deck_fly";
+  } else if (/\blat\s+pulldown\b/.test(combined)) {
+    key = "lat_pulldown_station";
+  } else if (/\bseated\s+cable\s+row\b/.test(combined)) {
+    key = "seated_row_cable";
+  } else if (/\bcable|katana|pushdown|face\s+pull\b/.test(combined)) {
+    key = "dual_adjustable_cable";
+  } else if (/\bbarbell|\bbb\s/i.test(combined) || params.movement.requiredEquipmentCategory === "barbell") {
+    key = "barbell_olympic";
+  } else if (/\bkettlebell|\bkb\s/i.test(combined) || params.movement.requiredEquipmentCategory === "kettlebell") {
+    key = "kettlebell";
+  } else if (/\bpull[-\s]?up|chin[-\s]?up|hanging\b/.test(combined)) {
+    key = "pullup_bar";
+  } else if (/\bdip\b/.test(combined)) {
+    key = "dip_bars";
+  } else if (/\bincline|bench|skullcrusher\b/.test(combined)) {
+    key = "adjustable_bench";
+  } else if (/\bdumbbell|\bdb\s/i.test(combined) || params.movement.requiredEquipmentCategory === "dumbbell") {
+    key = "dumbbell";
+  }
+
+  if (!key) return null;
+
+  const isCurrentlyEnabled =
+    key === "dumbbell"
+      ? params.gym.availableCategories.includes("dumbbell") && params.gym.increments.dumbbellMax > 0
+      : key === "kettlebell"
+        ? params.gym.availableCategories.includes("kettlebell")
+        : Boolean(params.gym.specificHardware[key]);
+
+  if (!isCurrentlyEnabled) return null;
+
+  const stationLabel = HARDWARE_LABELS[key];
+  return {
+    hardwareKey: key,
+    stationLabel,
+    buttonLabel: `No ${stationLabel} at ${params.gym.name}`
+  };
+}
+
+export function applyDisableHardwareToGym(
+  gym: GymProfile,
+  hardwareKey: MovementHardwareDisableOption["hardwareKey"]
+): GymProfile {
+  if (hardwareKey === "dumbbell") {
+    return {
+      ...gym,
+      availableCategories: gym.availableCategories.filter((c) => c !== "dumbbell")
+    };
+  }
+  if (hardwareKey === "kettlebell") {
+    return {
+      ...gym,
+      availableCategories: gym.availableCategories.filter((c) => c !== "kettlebell")
+    };
+  }
+  const nextHw = {
+    ...gym.specificHardware,
+    [hardwareKey]: false
+  };
+  let nextCats = [...gym.availableCategories];
+  if (!nextHw.barbell_olympic && !nextHw.ez_curl_bar) {
+    nextCats = nextCats.filter((c) => c !== "barbell");
+  }
+  return {
+    ...gym,
+    availableCategories: nextCats,
+    specificHardware: nextHw
+  };
+}

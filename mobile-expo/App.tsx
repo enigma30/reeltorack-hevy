@@ -24,6 +24,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Svg, { Circle, Path, Polygon, Rect } from "react-native-svg";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
+  applyDisableHardwareToGym,
   buildMobileOfflineFallback,
   buildSavePreflightSummary,
   formatGymStationsChip,
@@ -31,10 +32,13 @@ import {
   getImportStageLabel,
   inferDefaultUnitSystemFromLocale,
   mapErrorToRecoveryAction,
+  MobileRecommendedAlternative,
   MobileRecoveryActionKind,
   QUICK_GYM_PRESET_OPTIONS,
   QuickGymPresetOption,
+  recommendGymExerciseAlternatives,
   repairAiKeyModeOnBoot,
+  resolveMovementHardwareDisableOption,
   resolveSetupChecklist,
   shouldRestorePersistedDraft,
   summarizeGymAdaptations
@@ -175,12 +179,22 @@ interface CompiledPlan {
   };
 }
 
+interface ExistingHevyRoutineExercise {
+  index: number;
+  templateId: string;
+  title: string;
+  setCount: number;
+  repSummary: string;
+  weightKg: number | null;
+}
+
 interface ExistingHevyRoutine {
   id: string;
   title: string;
   folderId: number | null;
   exerciseCount: number;
   totalSets: number;
+  exercises?: ExistingHevyRoutineExercise[];
 }
 
 interface ExistingHevyFolder {
@@ -792,10 +806,12 @@ function MainScreen() {
   const [skipAdaptSlots, setSkipAdaptSlots] = useState<number[]>([]);
   const [customExTitles, setCustomExTitles] = useState<Record<number, string>>({});
   const [expandedSlotIdx, setExpandedSlotIdx] = useState<number | null>(null);
+  const [swapOpenSlotIdx, setSwapOpenSlotIdx] = useState<number | null>(null);
   const [editingSlotIdx, setEditingSlotIdx] = useState<number | null>(null);
   const [slotNameDraft, setSlotNameDraft] = useState("");
   const [showAddMoveBar, setShowAddMoveBar] = useState(false);
   const [addMoveInput, setAddMoveInput] = useState("");
+  const [pinnedTargetRoutineId, setPinnedTargetRoutineId] = useState<string | null>(null);
 
   // Save Sheet (2-option default; Replace revealed on 4-routine cap)
   const [showSaveModal, setShowSaveModal] = useState(false);
@@ -806,9 +822,13 @@ function MainScreen() {
   const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
   const [newFolderTitle, setNewFolderTitle] = useState("Workouts");
 
-  // Routines & Gym Edit
+  // Routines, Folders & Gym Edit
   const [renamingRoutineId, setRenamingRoutineId] = useState<string | null>(null);
   const [routineNameDraft, setRoutineNameDraft] = useState("");
+  const [expandedRoutineId, setExpandedRoutineId] = useState<string | null>(null);
+  const [selectedFolderFilter, setSelectedFolderFilter] = useState<number | "all">("all");
+  const [showCreateFolderBar, setShowCreateFolderBar] = useState(false);
+  const [createFolderDraft, setCreateFolderDraft] = useState("");
   const [showAddGym, setShowAddGym] = useState(false);
   const [newGymName, setNewGymName] = useState("");
   const [isRenamingGym, setIsRenamingGym] = useState(false);
@@ -1032,6 +1052,7 @@ function MainScreen() {
       setSkipAdaptSlots([]);
       setCustomExTitles({});
       setExpandedSlotIdx(null);
+      setSwapOpenSlotIdx(null);
       setEditingSlotIdx(null);
       setTitleTouched(false);
       setWorkoutTitle(cleanArrows(nextPlan.hevyPostRoutinePayload.routine.title));
@@ -1612,7 +1633,43 @@ function MainScreen() {
     setSkipAdaptSlots(nextSkip);
     setCustomExTitles(nextTitles);
     setExpandedSlotIdx(null);
+    setSwapOpenSlotIdx(null);
     setEditingSlotIdx(null);
+    const nextExtract: VideoExtract = { ...extract, movements: nextMovements };
+    await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles, nextSkip);
+  };
+
+  const handleSelectAlternative = async (
+    slotIdx: number,
+    alt: MobileRecommendedAlternative
+  ) => {
+    if (!extract) return;
+    setSavedReceipt(null);
+    const nextMovements = extract.movements.map((m, idx) => {
+      if (idx !== slotIdx) return m;
+      const isDur = alt.exerciseType === "duration";
+      return {
+        ...m,
+        rawName: alt.title,
+        canonicalAliases: [alt.title.toLowerCase()],
+        requiredEquipmentCategory: alt.equipmentCategory,
+        specificHardwareTag: alt.specificHardwareTag,
+        exerciseType: alt.exerciseType,
+        isChainedComplex: Boolean(alt.isChainedComplex),
+        durationSeconds: isDur ? (m.durationSeconds ?? 60) : null,
+        repRange: isDur ? null : (m.repRange ?? { start: 8, end: 12 }),
+        prescribedLoad: alt.exerciseType === "weight_reps" ? m.prescribedLoad : null
+      };
+    });
+    const nextOverrides = { ...slotOverrides };
+    delete nextOverrides[slotIdx];
+    const nextTitles = { ...customExTitles };
+    delete nextTitles[slotIdx];
+    const nextSkip = skipAdaptSlots.filter((i) => i !== slotIdx);
+    setSlotOverrides(nextOverrides);
+    setCustomExTitles(nextTitles);
+    setSkipAdaptSlots(nextSkip);
+    setSwapOpenSlotIdx(null);
     const nextExtract: VideoExtract = { ...extract, movements: nextMovements };
     await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles, nextSkip);
   };
@@ -1887,6 +1944,7 @@ function MainScreen() {
         routineTitle: data.routineTitle ?? title,
         syncMode
       });
+      setPinnedTargetRoutineId(null);
       await persistDraft(null);
       await refreshSession();
       setToast({
@@ -1983,6 +2041,81 @@ function MainScreen() {
         status: 503,
         rawMessage: "Connection error renaming routine.",
         retryFn: () => void handleRenameRoutine(routineId)
+      });
+    } finally {
+      setBusyText(null);
+    }
+  };
+
+  const handleCreateFolder = async () => {
+    const clean = createFolderDraft.trim();
+    if (!clean) return;
+    setToast(null);
+    setBusyText("Creating folder...");
+    try {
+      const res = await requestWithTimeout(`${API_BASE}/api/hevy/folders`, {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify({ title: clean })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showMappedError({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Could not create folder."
+        });
+        return;
+      }
+      setCreateFolderDraft("");
+      setShowCreateFolderBar(false);
+      await refreshSession();
+      if (typeof data.folderId === "number") {
+        setSelectedFolderFilter(data.folderId);
+      }
+      setToast({ kind: "ok", text: data.message ?? `Created folder "${clean}"` });
+    } catch {
+      if (abortReasonRef.current === "user") return;
+      showMappedError({
+        status: 503,
+        rawMessage: "Connection error creating folder.",
+        retryFn: () => void handleCreateFolder()
+      });
+    } finally {
+      setBusyText(null);
+    }
+  };
+
+  const handleRemoveRoutineExercise = async (routineId: string, exerciseIdx: number) => {
+    setToast(null);
+    setBusyText("Updating routine...");
+    try {
+      const res = await requestWithTimeout(`${API_BASE}/api/hevy/routines/edit`, {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify({ routineId, removeExerciseIndex: exerciseIdx })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showMappedError({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Could not update routine."
+        });
+        return;
+      }
+      await refreshSession();
+      setToast({
+        kind: "ok",
+        text: data.message ?? "Updated routine in Hevy",
+        undoSnapshot: data.backupSnapshot
+      });
+    } catch {
+      if (abortReasonRef.current === "user") return;
+      showMappedError({
+        status: 503,
+        rawMessage: "Connection error updating routine.",
+        retryFn: () => void handleRemoveRoutineExercise(routineId, exerciseIdx)
       });
     } finally {
       setBusyText(null);
@@ -2241,6 +2374,20 @@ function MainScreen() {
   };
 
   const folderMap = useMemo(() => new Map(folders.map((f) => [f.id, f.title])), [folders]);
+  const pinnedTargetRoutine = useMemo(
+    () =>
+      pinnedTargetRoutineId
+        ? routines.find((r) => r.id === pinnedTargetRoutineId && !isProtectedRoutine(r)) ?? null
+        : null,
+    [pinnedTargetRoutineId, routines]
+  );
+  const filteredRoutines = useMemo(
+    () =>
+      selectedFolderFilter === "all"
+        ? routines
+        : routines.filter((r) => r.folderId === selectedFolderFilter),
+    [routines, selectedFolderFilter]
+  );
   const displayedGym = scanPreview ? scanPreview.draftGym : activeGym;
   const missingItems = useMemo(
     () => EQUIPMENT_GRID_ITEMS.filter((i) => !isEquipmentItemEnabled(displayedGym, i)),
@@ -2616,6 +2763,25 @@ function MainScreen() {
 
               {sourceMode === "link" ? (
                 <View style={styles.innerStack}>
+                  {pinnedTargetRoutine && (
+                    <View
+                      style={[
+                        styles.tipStrip,
+                        { backgroundColor: colors.accentSoft, borderColor: colors.accent }
+                      ]}
+                    >
+                      <Text style={{ flex: 1, fontSize: 12.5, color: colors.ink }}>
+                        Adding exercises to{" "}
+                        <Text style={{ fontWeight: "700" }}>{pinnedTargetRoutine.title}</Text>
+                      </Text>
+                      <Pressable onPress={() => setPinnedTargetRoutineId(null)} hitSlop={8}>
+                        <Text style={{ fontSize: 16, color: colors.secondary, paddingHorizontal: 4 }}>
+                          ×
+                        </Text>
+                      </Pressable>
+                    </View>
+                  )}
+
                   <View style={styles.linkRow}>
                     <TextInput
                       testID="url-input"
@@ -3593,6 +3759,41 @@ function MainScreen() {
                             </View>
                           ) : (
                             <View style={styles.pillsRow}>
+                              <Pressable
+                                testID={`swap-btn-${slot.slotIndex}`}
+                                onPress={() =>
+                                  setSwapOpenSlotIdx(
+                                    swapOpenSlotIdx === slot.slotIndex ? null : slot.slotIndex
+                                  )
+                                }
+                                style={[
+                                  styles.pillChip,
+                                  {
+                                    backgroundColor:
+                                      swapOpenSlotIdx === slot.slotIndex
+                                        ? colors.accentSoft
+                                        : colors.card,
+                                    borderColor:
+                                      swapOpenSlotIdx === slot.slotIndex
+                                        ? colors.accent
+                                        : colors.border
+                                  }
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.pillText,
+                                    {
+                                      color:
+                                        swapOpenSlotIdx === slot.slotIndex
+                                          ? colors.accentText
+                                          : colors.ink
+                                    }
+                                  ]}
+                                >
+                                  {swapOpenSlotIdx === slot.slotIndex ? "Hide swaps" : "⇄ Swap"}
+                                </Text>
+                              </Pressable>
                               {(slot.gymSwapApplied || skipAdaptSlots.includes(slot.slotIndex)) && (
                                 <Pressable
                                   onPress={() => {
@@ -3679,6 +3880,81 @@ function MainScreen() {
                               )}
                             </View>
                           )}
+
+                          {swapOpenSlotIdx === slot.slotIndex && (() => {
+                            const alts = recommendGymExerciseAlternatives({
+                              movement: mov,
+                              currentDisplayName: slot.finalDisplayName,
+                              gym: activeGym,
+                              limit: 4
+                            });
+                            const disableOpt = resolveMovementHardwareDisableOption({
+                              movement: mov,
+                              currentDisplayName: slot.finalDisplayName,
+                              wasAdapted: Boolean(slot.gymSwapApplied),
+                              gym: activeGym
+                            });
+                            return (
+                              <View
+                                style={[
+                                  styles.customPreviewCard,
+                                  { backgroundColor: colors.card, borderColor: colors.border }
+                                ]}
+                              >
+                                <Text style={{ fontSize: 11.5, fontWeight: "700", color: colors.muted }}>
+                                  Alternatives for {activeGym.name} ($0 · instant)
+                                </Text>
+                                <View style={styles.pillsRow}>
+                                  {alts.map((alt) => (
+                                    <Pressable
+                                      key={alt.title}
+                                      onPress={() =>
+                                        void handleSelectAlternative(slot.slotIndex, alt)
+                                      }
+                                      style={[
+                                        styles.pillChip,
+                                        {
+                                          height: 32,
+                                          backgroundColor: colors.tile,
+                                          borderColor: colors.border
+                                        }
+                                      ]}
+                                    >
+                                      <Text style={[styles.pillText, { color: colors.ink }]}>
+                                        {alt.title}
+                                      </Text>
+                                    </Pressable>
+                                  ))}
+                                  {disableOpt && (
+                                    <Pressable
+                                      onPress={() => {
+                                        setSwapOpenSlotIdx(null);
+                                        void saveGymUpdate(
+                                          applyDisableHardwareToGym(
+                                            activeGym,
+                                            disableOpt.hardwareKey
+                                          ),
+                                          true
+                                        );
+                                      }}
+                                      style={[
+                                        styles.pillChip,
+                                        {
+                                          height: 32,
+                                          backgroundColor: colors.warnBg,
+                                          borderColor: colors.warnBorder
+                                        }
+                                      ]}
+                                    >
+                                      <Text style={[styles.pillText, { color: colors.warn }]}>
+                                        ✕ {disableOpt.buttonLabel}
+                                      </Text>
+                                    </Pressable>
+                                  )}
+                                </View>
+                              </View>
+                            );
+                          })()}
                         </View>
                       )}
                     </View>
@@ -3791,9 +4067,15 @@ function MainScreen() {
                     testID="save-to-hevy-btn"
                     onPress={() => {
                       if (hevyConnected) {
-                        setSyncMode("create");
-                        setShowReplaceOption(false);
-                        setTargetRoutineId(null);
+                        if (pinnedTargetRoutine) {
+                          setSyncMode("append");
+                          setShowReplaceOption(false);
+                          setTargetRoutineId(pinnedTargetRoutine.id);
+                        } else {
+                          setSyncMode("create");
+                          setShowReplaceOption(false);
+                          setTargetRoutineId(null);
+                        }
                         setShowSaveModal(true);
                       } else {
                         void handleConnectHevy();
@@ -3808,7 +4090,11 @@ function MainScreen() {
                     ]}
                   >
                     <Text style={styles.primaryPillText}>
-                      {hevyConnected ? "Save to Hevy" : "Connect Hevy to Save"}
+                      {hevyConnected
+                        ? pinnedTargetRoutine
+                          ? `Add to "${pinnedTargetRoutine.title}"`
+                          : "Save to Hevy"
+                        : "Connect Hevy to Save"}
                     </Text>
                   </Pressable>
                 )}
@@ -3851,7 +4137,7 @@ function MainScreen() {
             {!hevyConnected ? (
               <View style={[styles.emptyWrap, { gap: 10 }]}>
                 <Text style={{ color: colors.secondary, fontSize: 13.5, textAlign: "center" }}>
-                  Connect Hevy to view, rename, or add exercises into your routines.
+                  Connect Hevy to view, rename, organize folders, or add reels into routines.
                 </Text>
                 <Pressable
                   testID="routines-connect-btn"
@@ -3861,127 +4147,304 @@ function MainScreen() {
                   <Text style={styles.primaryPillText}>Connect Hevy</Text>
                 </Pressable>
               </View>
-            ) : routines.length === 0 ? (
-              <View style={[styles.emptyWrap, { gap: 10 }]}>
-                <Text style={{ color: colors.muted, fontSize: 13.5 }}>No routines in Hevy yet.</Text>
-                <Pressable
-                  onPress={() => setActiveTab("import")}
-                  style={[styles.pillChip, { backgroundColor: colors.accent, borderColor: colors.accent }]}
-                >
-                  <Text style={styles.primaryChipText}>Import a workout</Text>
-                </Pressable>
-              </View>
             ) : (
-              routines.map((r, idx) => {
-                const locked = isProtectedRoutine(r);
-                const folder = r.folderId ? folderMap.get(r.folderId) : null;
-                return (
-                  <View
-                    key={r.id}
+              <>
+                <View style={styles.pillsRow}>
+                  <Pressable
+                    onPress={() => setSelectedFolderFilter("all")}
                     style={[
-                      styles.exRow,
-                      idx > 0 && { borderTopWidth: 1, borderTopColor: colors.border }
+                      styles.pillChip,
+                      {
+                        backgroundColor:
+                          selectedFolderFilter === "all" ? colors.accentSoft : colors.tile,
+                        borderColor:
+                          selectedFolderFilter === "all" ? colors.accent : colors.border
+                      }
                     ]}
                   >
-                    {renamingRoutineId === r.id ? (
-                      <View style={styles.linkRow}>
-                        <TextInput
+                    <Text
+                      style={[
+                        styles.pillText,
+                        {
+                          color:
+                            selectedFolderFilter === "all" ? colors.accentText : colors.ink
+                        }
+                      ]}
+                    >
+                      All ({routines.length})
+                    </Text>
+                  </Pressable>
+                  {folders.map((f) => {
+                    const active = selectedFolderFilter === f.id;
+                    return (
+                      <Pressable
+                        key={f.id}
+                        onPress={() => setSelectedFolderFilter(f.id)}
+                        style={[
+                          styles.pillChip,
+                          {
+                            backgroundColor: active ? colors.accentSoft : colors.tile,
+                            borderColor: active ? colors.accent : colors.border
+                          }
+                        ]}
+                      >
+                        <Text
                           style={[
-                            styles.inputBox,
-                            {
-                              flex: 1,
-                              height: 38,
-                              backgroundColor: colors.bg,
-                              borderColor: colors.borderStrong,
-                              color: colors.ink
-                            }
-                          ]}
-                          value={routineNameDraft}
-                          onChangeText={setRoutineNameDraft}
-                        />
-                        <Pressable
-                          onPress={() => void handleRenameRoutine(r.id)}
-                          style={[styles.pillChip, { backgroundColor: colors.accent, borderColor: colors.accent }]}
-                        >
-                          <Text style={styles.primaryChipText}>Save</Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={() => setRenamingRoutineId(null)}
-                          style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
-                        >
-                          <Text style={{ color: colors.secondary }}>×</Text>
-                        </Pressable>
-                      </View>
-                    ) : (
-                      <View style={styles.exMain}>
-                        <View
-                          style={[
-                            styles.rackNumBox,
-                            { backgroundColor: colors.tile, borderColor: colors.border }
+                            styles.pillText,
+                            { color: active ? colors.accentText : colors.ink }
                           ]}
                         >
-                          <NavTabIcon id="routines" color={colors.secondary} />
-                        </View>
-                        <View style={styles.exBody}>
-                          <Text style={[styles.exName, { color: colors.ink }]} numberOfLines={1}>
-                            {r.title}
-                          </Text>
-                          <View style={styles.exMetaRow}>
-                            <Text style={[styles.exMetaText, { color: colors.secondary }]}>
-                              {r.exerciseCount} exercises · {r.totalSets}/{HEVY_MAX_SETS} sets
-                            </Text>
-                            {folder && (
-                              <View style={[styles.miniBadge, { backgroundColor: colors.tile }]}>
-                                <Text style={[styles.miniBadgeText, { color: colors.secondary }]}>
-                                  {folder}
-                                </Text>
-                              </View>
-                            )}
-                            {locked && (
-                              <View style={[styles.miniBadge, { backgroundColor: colors.warnBg }]}>
-                                <Text style={[styles.miniBadgeText, { color: colors.warn }]}>
-                                  Protected
-                                </Text>
-                              </View>
-                            )}
-                          </View>
-                        </View>
+                          {f.title}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                  <Pressable
+                    onPress={() => setShowCreateFolderBar((v) => !v)}
+                    style={[
+                      styles.pillChip,
+                      {
+                        backgroundColor: showCreateFolderBar ? colors.accentSoft : colors.tile,
+                        borderColor: showCreateFolderBar ? colors.accent : colors.border
+                      }
+                    ]}
+                  >
+                    <Text style={[styles.pillText, { color: colors.ink }]}>+ Folder</Text>
+                  </Pressable>
+                </View>
 
-                        <View style={styles.authRow}>
-                          {plan && !locked && (
-                            <Pressable
-                              onPress={() => {
-                                setSyncMode("append");
-                                setTargetRoutineId(r.id);
-                                setShowSaveModal(true);
-                              }}
+                {showCreateFolderBar && (
+                  <View style={styles.linkRow}>
+                    <TextInput
+                      style={[
+                        styles.inputBox,
+                        {
+                          flex: 1,
+                          height: 38,
+                          backgroundColor: colors.bg,
+                          borderColor: colors.borderStrong,
+                          color: colors.ink
+                        }
+                      ]}
+                      placeholder="Folder name (e.g. Main Split, Travel)"
+                      placeholderTextColor={colors.muted}
+                      value={createFolderDraft}
+                      onChangeText={setCreateFolderDraft}
+                      returnKeyType="done"
+                      onSubmitEditing={() => void handleCreateFolder()}
+                    />
+                    <Pressable
+                      onPress={() => void handleCreateFolder()}
+                      style={[styles.pillChip, { backgroundColor: colors.accent, borderColor: colors.accent }]}
+                    >
+                      <Text style={styles.primaryChipText}>Create</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        setShowCreateFolderBar(false);
+                        setCreateFolderDraft("");
+                      }}
+                      style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
+                    >
+                      <Text style={{ color: colors.secondary }}>×</Text>
+                    </Pressable>
+                  </View>
+                )}
+
+                {filteredRoutines.length === 0 ? (
+                  <View style={[styles.emptyWrap, { gap: 10 }]}>
+                    <Text style={{ color: colors.muted, fontSize: 13.5 }}>
+                      {routines.length === 0
+                        ? "No routines in Hevy yet."
+                        : "No routines in this folder yet."}
+                    </Text>
+                    <Pressable
+                      onPress={() => setActiveTab("import")}
+                      style={[styles.pillChip, { backgroundColor: colors.accent, borderColor: colors.accent }]}
+                    >
+                      <Text style={styles.primaryChipText}>Import a workout</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  filteredRoutines.map((r, idx) => {
+                    const locked = isProtectedRoutine(r);
+                    const folder = r.folderId ? folderMap.get(r.folderId) : null;
+                    const expanded = expandedRoutineId === r.id;
+                    return (
+                      <View
+                        key={r.id}
+                        style={[
+                          styles.exRow,
+                          idx > 0 && { borderTopWidth: 1, borderTopColor: colors.border }
+                        ]}
+                      >
+                        {renamingRoutineId === r.id ? (
+                          <View style={styles.linkRow}>
+                            <TextInput
                               style={[
-                                styles.pillChip,
-                                { backgroundColor: colors.accentSoft, borderColor: colors.accent }
+                                styles.inputBox,
+                                {
+                                  flex: 1,
+                                  height: 38,
+                                  backgroundColor: colors.bg,
+                                  borderColor: colors.borderStrong,
+                                  color: colors.ink
+                                }
                               ]}
-                            >
-                              <Text style={[styles.pillText, { color: colors.accentText }]}>+ Add</Text>
-                            </Pressable>
-                          )}
-                          {!locked && (
+                              value={routineNameDraft}
+                              onChangeText={setRoutineNameDraft}
+                            />
                             <Pressable
-                              onPress={() => {
-                                setRenamingRoutineId(r.id);
-                                setRoutineNameDraft(r.title);
-                              }}
+                              onPress={() => void handleRenameRoutine(r.id)}
+                              style={[styles.pillChip, { backgroundColor: colors.accent, borderColor: colors.accent }]}
+                            >
+                              <Text style={styles.primaryChipText}>Save</Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => setRenamingRoutineId(null)}
                               style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
                             >
-                              <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={2}>
-                                <Path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                              </Svg>
+                              <Text style={{ color: colors.secondary }}>×</Text>
                             </Pressable>
-                          )}
-                        </View>
+                          </View>
+                        ) : (
+                          <>
+                            <Pressable
+                              onPress={() => setExpandedRoutineId(expanded ? null : r.id)}
+                              style={styles.exMain}
+                            >
+                              <View
+                                style={[
+                                  styles.rackNumBox,
+                                  { backgroundColor: colors.tile, borderColor: colors.border }
+                                ]}
+                              >
+                                <NavTabIcon id="routines" color={colors.secondary} />
+                              </View>
+                              <View style={styles.exBody}>
+                                <Text style={[styles.exName, { color: colors.ink }]} numberOfLines={1}>
+                                  {r.title}
+                                </Text>
+                                <View style={styles.exMetaRow}>
+                                  <Text style={[styles.exMetaText, { color: colors.secondary }]}>
+                                    {r.exerciseCount} exercises · {r.totalSets}/{HEVY_MAX_SETS} sets
+                                  </Text>
+                                  {folder && (
+                                    <View style={[styles.miniBadge, { backgroundColor: colors.tile }]}>
+                                      <Text style={[styles.miniBadgeText, { color: colors.secondary }]}>
+                                        {folder}
+                                      </Text>
+                                    </View>
+                                  )}
+                                  {locked && (
+                                    <View style={[styles.miniBadge, { backgroundColor: colors.warnBg }]}>
+                                      <Text style={[styles.miniBadgeText, { color: colors.warn }]}>
+                                        Protected
+                                      </Text>
+                                    </View>
+                                  )}
+                                </View>
+                              </View>
+
+                              <View style={styles.authRow}>
+                                {!locked && (
+                                  <Pressable
+                                    onPress={() => {
+                                      if (plan) {
+                                        setSyncMode("append");
+                                        setTargetRoutineId(r.id);
+                                        setShowSaveModal(true);
+                                      } else {
+                                        setPinnedTargetRoutineId(r.id);
+                                        setSourceMode("link");
+                                        setActiveTab("import");
+                                      }
+                                    }}
+                                    style={[
+                                      styles.pillChip,
+                                      {
+                                        backgroundColor: plan ? colors.accentSoft : colors.tile,
+                                        borderColor: plan ? colors.accent : colors.border
+                                      }
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.pillText,
+                                        { color: plan ? colors.accentText : colors.ink }
+                                      ]}
+                                    >
+                                      {plan ? "+ Add" : "+ Add reel"}
+                                    </Text>
+                                  </Pressable>
+                                )}
+                                {!locked && (
+                                  <Pressable
+                                    onPress={() => {
+                                      setRenamingRoutineId(r.id);
+                                      setRoutineNameDraft(r.title);
+                                    }}
+                                    style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
+                                  >
+                                    <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke={colors.ink} strokeWidth={2}>
+                                      <Path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                    </Svg>
+                                  </Pressable>
+                                )}
+                              </View>
+                            </Pressable>
+
+                            {expanded && r.exercises && r.exercises.length > 0 && (
+                              <View style={[styles.exDrawer, { backgroundColor: colors.tile }]}>
+                                {r.exercises.map((ex) => {
+                                  const wt = formatWeight(ex.weightKg, activeGym.unitSystem);
+                                  return (
+                                    <View key={`${r.id}-${ex.index}`} style={styles.titleRow}>
+                                      <Text
+                                        style={{ flex: 1, fontSize: 12.5, color: colors.ink }}
+                                        numberOfLines={2}
+                                      >
+                                        <Text style={{ fontWeight: "700" }}>
+                                          {String(ex.index + 1).padStart(2, "0")}
+                                        </Text>{" "}
+                                        · {ex.title}{" "}
+                                        <Text style={{ color: colors.muted }}>
+                                          ({ex.repSummary}
+                                          {wt ? ` · ${wt}` : ""})
+                                        </Text>
+                                      </Text>
+                                      {!locked && r.exerciseCount > 1 && (
+                                        <Pressable
+                                          onPress={() =>
+                                            void handleRemoveRoutineExercise(r.id, ex.index)
+                                          }
+                                          style={[
+                                            styles.pillChip,
+                                            {
+                                              height: 26,
+                                              paddingHorizontal: 8,
+                                              backgroundColor: colors.card,
+                                              borderColor: colors.errBorder
+                                            }
+                                          ]}
+                                        >
+                                          <Text style={{ fontSize: 11.5, fontWeight: "600", color: colors.err }}>
+                                            Remove
+                                          </Text>
+                                        </Pressable>
+                                      )}
+                                    </View>
+                                  );
+                                })}
+                              </View>
+                            )}
+                          </>
+                        )}
                       </View>
-                    )}
-                  </View>
-                );
-              })
+                    );
+                  })
+                )}
+              </>
             )}
           </View>
         )}
@@ -4433,8 +4896,52 @@ function MainScreen() {
               })}
             </View>
 
+            {!gymConfirmedAt && (
+              <View
+                style={[
+                  styles.customPreviewCard,
+                  { backgroundColor: colors.tile, borderColor: colors.borderStrong }
+                ]}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: "700", color: colors.ink }}>
+                  Start from a gym preset (or customize below):
+                </Text>
+                <View style={styles.pillsRow}>
+                  {QUICK_GYM_PRESET_OPTIONS.map((opt) => {
+                    const active =
+                      activeGym.name.toLowerCase() === opt.gymName.toLowerCase();
+                    return (
+                      <Pressable
+                        key={opt.id}
+                        onPress={() => void handleApplyQuickPreset(opt)}
+                        style={[
+                          styles.pillChip,
+                          {
+                            height: 32,
+                            backgroundColor: active ? colors.accentSoft : colors.card,
+                            borderColor: active ? colors.accent : colors.border
+                          }
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.pillText,
+                            { color: active ? colors.accentText : colors.ink }
+                          ]}
+                        >
+                          {opt.chipLabel}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+
             {/* 16-Tile 2-Column Equipment Grid */}
-            <Text style={[styles.microLabel, { color: colors.muted, marginTop: 4 }]}>EQUIPMENT</Text>
+            <Text style={[styles.microLabel, { color: colors.muted, marginTop: 4 }]}>
+              EQUIPMENT · TAP TO MARK UNAVAILABLE OR NOT YOUR STYLE
+            </Text>
             <View style={styles.equipGrid}>
               {EQUIPMENT_GRID_ITEMS.map((item) => {
                 const on = isEquipmentItemEnabled(displayedGym, item);

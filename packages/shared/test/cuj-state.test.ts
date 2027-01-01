@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyDisableHardwareToGym,
   buildOfflineWorkoutFallback,
   buildPresetGymForUnit,
   buildSavePreflightSummary,
@@ -8,7 +9,9 @@ import {
   getImportStageLabel,
   inferDefaultUnitSystemFromLocale,
   mapErrorToRecoveryAction,
+  recommendGymExerciseAlternatives,
   repairAiKeyModeOnBoot,
+  resolveMovementHardwareDisableOption,
   resolveSetupChecklist,
   shouldRestorePersistedDraft,
   summarizeGymAdaptations
@@ -357,5 +360,94 @@ describe("v1.3 CUJ & state-honesty helpers (T-043 .. T-057)", () => {
     });
     expect(mobileRecompiled.plan.slots[0]?.finalDisplayName).toBe("BB DL → H.Clean → OHP");
     expect(mobileRecompiled.plan.slots[1]?.finalDisplayName).toBe("Goblet Squat (Dumbbell)");
+  });
+
+  it("T-059 (v1.4): recommends $0 equipment-filtered exercise alternatives and resolves 1-tap hardware disable options", () => {
+    const commercial = buildPresetGymForUnit("commercial", "lb");
+    const hotel = buildPresetGymForUnit("hotel", "lb");
+
+    // 1. Regular/Commercial Gym user wants alternatives to Squat (Barbell) ("not their type" or rack busy)
+    const commSquatAlts = recommendGymExerciseAlternatives({
+      movement: {
+        rawName: "Squat (Barbell)",
+        movementPattern: "knee_dominant",
+        primaryMuscle: "quadriceps"
+      },
+      currentDisplayName: "Squat (Barbell)",
+      gym: commercial
+    });
+    expect(commSquatAlts.map((a) => a.title)).toEqual([
+      "Goblet Squat",
+      "Bulgarian Split Squat",
+      "Leg Press (Machine)",
+      "Hack Squat (Machine)"
+    ]);
+
+    // 2. Hotel Gym user (only DBs + Cable, no Leg Press / Hack Squat / Barbell) only gets Hotel-valid alternatives!
+    const hotelSquatAlts = recommendGymExerciseAlternatives({
+      movement: {
+        rawName: "Squat (Barbell)",
+        movementPattern: "knee_dominant",
+        primaryMuscle: "quadriceps"
+      },
+      currentDisplayName: "Bulgarian Split Squat",
+      gym: hotel
+    });
+    expect(hotelSquatAlts.map((a) => a.title)).toEqual(["Goblet Squat"]);
+
+    // 3. Compound chained complex alternatives in Regular vs Hotel Gym ($0, zero AI tokens)
+    const complexHotelAlts = recommendGymExerciseAlternatives({
+      movement: {
+        rawName: "BB DL → H.Clean → OHP",
+        movementPattern: "carry_or_complex",
+        isChainedComplex: true
+      },
+      currentDisplayName: "DB RDL → H.Clean → OHP",
+      gym: hotel
+    });
+    expect(complexHotelAlts.map((a) => a.title)).toEqual([
+      "DB Thruster + Row Flow",
+      "Burpee + Squat + Push-Up Flow"
+    ]);
+
+    // 4. Inline 1-tap "No Olympic Barbell at Commercial Gym" hardware disable option
+    const disableOpt = resolveMovementHardwareDisableOption({
+      movement: {
+        rawName: "Squat (Barbell)",
+        specificHardwareTag: "barbell_olympic",
+        requiredEquipmentCategory: "barbell"
+      },
+      currentDisplayName: "Squat (Barbell)",
+      wasAdapted: false,
+      gym: commercial
+    });
+    expect(disableOpt).toEqual({
+      hardwareKey: "barbell_olympic",
+      stationLabel: "Olympic Barbell",
+      buttonLabel: "No Olympic Barbell at Commercial Gym"
+    });
+
+    const updatedGym = applyDisableHardwareToGym(commercial, "barbell_olympic");
+    expect(updatedGym.specificHardware.barbell_olympic).toBe(false);
+    // Once disabled, resolveMovementHardwareDisableOption no longer offers disabling Olympic Barbell
+    expect(
+      resolveMovementHardwareDisableOption({
+        movement: {
+          rawName: "Squat (Barbell)",
+          specificHardwareTag: "barbell_olympic"
+        },
+        currentDisplayName: "Squat (Barbell)",
+        gym: updatedGym
+      })
+    ).toBeNull();
+
+    // Mobile parity check
+    const mobileAlts = mobileCuj.recommendGymExerciseAlternatives({
+      movement: { rawName: "EZ-Bar Skullcrusher", primaryMuscle: "triceps" },
+      currentDisplayName: "EZ-Bar Skullcrusher",
+      gym: hotel
+    });
+    expect(mobileAlts.some((a) => a.title === "Triceps Rope Pushdown")).toBe(true);
+    expect(mobileAlts.some((a) => a.title.includes("Barbell"))).toBe(false);
   });
 });

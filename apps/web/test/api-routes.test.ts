@@ -10,6 +10,8 @@ import { POST as gymScanPost } from "../src/app/api/gyms/scan/route.js";
 import { POST as compilePost } from "../src/app/api/routines/compile/route.js";
 import { POST as routinePlanPost } from "../src/app/api/routines/plan/route.js";
 import { POST as routineSyncPost } from "../src/app/api/hevy/routines/sync/route.js";
+import { POST as routineEditPost } from "../src/app/api/hevy/routines/edit/route.js";
+import { POST as foldersPost } from "../src/app/api/hevy/folders/route.js";
 import { GET as oauthStartGet } from "../src/app/api/hevy/oauth/start/route.js";
 import { POST as oauthDisconnectPost } from "../src/app/api/hevy/oauth/disconnect/route.js";
 import { POST as webhookPost } from "../src/app/api/hevy/webhook/route.js";
@@ -534,6 +536,50 @@ describe("@reeltorack/web API Route Integration Suite", () => {
       const json = (await res.json()) as { ok: boolean; reasonCode: string };
       expect(json.ok).toBe(false);
       expect(json.reasonCode).toBe("HEVY_AUTH_EXPIRED");
+    } finally {
+      if (prevDevKey !== undefined) process.env.HEVY_DEV_API_KEY = prevDevKey;
+    }
+  });
+
+  it("POST /api/hevy/folders and POST /api/hevy/routines/edit enforce input validation and 401 HEVY_AUTH_EXPIRED cleanly", async () => {
+    const prevDevKey = process.env.HEVY_DEV_API_KEY;
+    delete process.env.HEVY_DEV_API_KEY;
+    try {
+      const emptyFolderReq = new NextRequest("http://localhost:3000/api/hevy/folders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "   " })
+      });
+      expect((await foldersPost(emptyFolderReq)).status).toBe(400);
+
+      const folderReq = new NextRequest("http://localhost:3000/api/hevy/folders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Travel & Hotel" })
+      });
+      const folderRes = await foldersPost(folderReq);
+      expect(folderRes.status).toBe(401);
+      expect(((await folderRes.json()) as { reasonCode: string }).reasonCode).toBe(
+        "HEVY_AUTH_EXPIRED"
+      );
+
+      const badEditReq = new NextRequest("http://localhost:3000/api/hevy/routines/edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ routineId: "r-1" })
+      });
+      expect((await routineEditPost(badEditReq)).status).toBe(400);
+
+      const editReq = new NextRequest("http://localhost:3000/api/hevy/routines/edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ routineId: "r-1", removeExerciseIndex: 1 })
+      });
+      const editRes = await routineEditPost(editReq);
+      expect(editRes.status).toBe(401);
+      expect(((await editRes.json()) as { reasonCode: string }).reasonCode).toBe(
+        "HEVY_AUTH_EXPIRED"
+      );
     } finally {
       if (prevDevKey !== undefined) process.env.HEVY_DEV_API_KEY = prevDevKey;
     }

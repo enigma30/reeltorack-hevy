@@ -6,12 +6,12 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2027-01-01T02:56:00-08:00`
-- **Active Phase:** **Production Live v1.3.1 (`T-000`..`T-058`: Full Onboarding & Core CUJ Hardening — Boot Guard, Offline Recompile, Non-Deadlocking Mobile Offline Recovery, Platform-Accurate iOS vs Android Step 4 Checklist, 4-Routine Cap `Replace` Shortcut & Per-Slot `Keep original` Override)**
-- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00023-plh`)
+- **Last Updated:** `2027-01-01T10:48:00-08:00`
+- **Active Phase:** **Production Live v1.4 (`T-000`..`T-061`: `$0` Deterministic Exercise Alternatives `⇄ Swap` + Inline Equipment Disable, Full Hevy Routine & Folder Management on `Routines`, Pre-Targeted `+ Add reel`, and Regular vs. Different Gym Onboarding)**
+- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00024`)
 - **EAS Project:** `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`)
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
-- **Next Atomic Action:** Upload signed `.aab` (`versionCode: 12`, `dist-android/reeltorack-hevy-1.0.0-vc12.aab`) to Google Play Internal Testing and collect tester feedback.
+- **Next Atomic Action:** Upload signed `.aab` (`versionCode: 13`, `dist-android/reeltorack-hevy-1.0.0-vc13.aab`) to Google Play Internal Testing and collect tester feedback.
 
 ---
 
@@ -54,6 +54,12 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2027-01-01 10:48 PST` — Session #22 (v1.4 `$0` Exercise Alternatives `⇄ Swap`, Inline Equipment Disable, Routine/Folder Studio & Regular/Different Gym Onboarding)
+- Shipped `T-059`..`T-061` across `@reeltorack/shared`, Next.js API routes + Web/PWA (`apps/web`), and Native iOS/Android (`mobile-expo`, `versionCode: 13`):
+  1. **`$0` Deterministic Exercise Alternatives (`⇄ Swap`) & Inline `"No [Equipment] at [Gym]"` (`T-059`):** Added `recommendGymExerciseAlternatives` (`<1ms`, `$0`, zero AI tokens, works offline, covers all movement patterns + chained complexes) and `resolveMovementHardwareDisableOption` / `applyDisableHardwareToGym` inside every expanded exercise row so Regular Gym and Travel/Hotel Gym users can swap individual exercises ("not my style" / station busy) or disable missing gear in 1 tap right on the Workout preview.
+  2. **Primary Routine & Folder Modification Workspace on `Routines` (`T-060`):** Enriched `/api/session` with per-routine exercise summaries, added `POST /api/hevy/folders` (`+ Folder` inline creation & folder filtering on `Routines`), added `POST /api/hevy/routines/edit` (expand any routine to view exercises and `Remove` exercises with `"All"` protection + **1-Tap `Undo`** snapshot), and added `+ Add reel` pre-targeting (`Adding exercises to [Routine] ×`).
+  3. **Regular-Gym vs. Different-Gym Onboarding Parity (`T-061`):** Added quick 1-tap preset chips (`Commercial · Hotel · Home · Office`) directly on `Gym` before first confirmation alongside `"EQUIPMENT · TAP TO MARK UNAVAILABLE OR NOT YOUR STYLE"` (`63/63` Vitest tests, `20/20` `expo-doctor`).
 
 ### `2027-01-01 02:56 PST` — Session #21 (v1.3.1 Post-Audit CUJ Hardening: Boot Guard, Offline Recompile, Platform-Honest Step 4 & Per-Slot `Keep original`)
 - Audited every Onboarding (`O-01`..`O-05`), Core (`C-01`..`C-08`), and Edge-Case CUJ across Web/PWA (`apps/web`), Native iOS/Android (`mobile-expo`), and API routes, and resolved 6 subtle post-v1.3 lifecycle corners (`T-058`, `versionCode: 12`):
