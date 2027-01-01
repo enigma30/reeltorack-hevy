@@ -31,6 +31,7 @@ const API_BASE =
   "https://reeltorack-hevy-544992690643.us-central1.run.app";
 
 const STORAGE_KEY = "reeltorack_mobile_state_v3";
+const MOBILE_DRAFT_KEY = "reeltorack_mobile_draft_v1";
 const SECURE_VAULT_KEY = "rtr_hevy_vault_v1";
 const SECURE_BYOK_KEY = "rtr_gemini_byok_v1";
 const HEVY_MAX_SETS = 150;
@@ -202,6 +203,16 @@ interface PersistedState {
   aiKeyMode?: AiKeyMode;
   activeGymId?: string;
   gyms?: GymProfile[];
+}
+
+interface PersistedMobileDraft {
+  extract: VideoExtract;
+  plan: CompiledPlan;
+  aiSource?: AiSource | null;
+  workoutTitle: string;
+  titleTouched: boolean;
+  slotOverrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">;
+  customExTitles: Record<number, string>;
 }
 
 const SAMPLE_YOUTUBE_CHIPS: ReadonlyArray<{
@@ -714,6 +725,8 @@ function MainScreen() {
     status: "idle" | "checking" | "ok" | "invalid" | "quota";
     message?: string;
   }>({ status: "idle" });
+  const [settingsTab, setSettingsTab] = useState<"prefs" | "guide">("prefs");
+  const [showShareSteps, setShowShareSteps] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
 
   // Gyms & Multi-Photo Scan
@@ -826,6 +839,29 @@ function MainScreen() {
       // Ignore storage error
     }
   }, []);
+
+  const persistDraft = useCallback(async (draft: PersistedMobileDraft | null) => {
+    try {
+      if (!draft) await AsyncStorage.removeItem(MOBILE_DRAFT_KEY);
+      else await AsyncStorage.setItem(MOBILE_DRAFT_KEY, JSON.stringify(draft));
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
+  useEffect(() => {
+    if (extract && plan) {
+      void persistDraft({
+        extract,
+        plan,
+        aiSource,
+        workoutTitle,
+        titleTouched,
+        slotOverrides,
+        customExTitles
+      });
+    }
+  }, [extract, plan, aiSource, workoutTitle, titleTouched, slotOverrides, customExTitles, persistDraft]);
 
   const buildHeaders = useCallback(
     (json = true, explicitVault?: string | null): Record<string, string> => {
@@ -1076,7 +1112,30 @@ function MainScreen() {
           }
           await refreshSession(vault);
           setToast({ kind: "ok", text: `Connected${username ? ` as @${username}` : ""}` });
-          if (plan && extract) {
+          let hasDraft = Boolean(plan && extract);
+          if (!hasDraft) {
+            try {
+              const rawDraft = await AsyncStorage.getItem(MOBILE_DRAFT_KEY);
+              if (rawDraft) {
+                const d: PersistedMobileDraft = JSON.parse(rawDraft);
+                if (d?.extract && d?.plan) {
+                  setExtract(d.extract);
+                  setPlan(d.plan);
+                  setAiSource(d.aiSource ?? null);
+                  setWorkoutTitle(
+                    d.workoutTitle || cleanArrows(d.plan.hevyPostRoutinePayload.routine.title)
+                  );
+                  setTitleTouched(Boolean(d.titleTouched));
+                  setSlotOverrides(d.slotOverrides ?? {});
+                  setCustomExTitles(d.customExTitles ?? {});
+                  hasDraft = true;
+                }
+              }
+            } catch {
+              // Ignore malformed draft
+            }
+          }
+          if (hasDraft) {
             setSyncMode("create");
             setShowReplaceOption(false);
             setShowSaveModal(true);
@@ -1110,12 +1169,31 @@ function MainScreen() {
   useEffect(() => {
     void (async () => {
       try {
-        const [savedRaw, savedVault, savedByok, initialUrl] = await Promise.all([
+        const [savedRaw, savedDraftRaw, savedVault, savedByok, initialUrl] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEY),
+          AsyncStorage.getItem(MOBILE_DRAFT_KEY),
           readSecureItem(SECURE_VAULT_KEY),
           readSecureItem(SECURE_BYOK_KEY),
           Linking.getInitialURL().catch(() => null)
         ]);
+        if (savedDraftRaw) {
+          try {
+            const d: PersistedMobileDraft = JSON.parse(savedDraftRaw);
+            if (d?.extract && d?.plan) {
+              setExtract(d.extract);
+              setPlan(d.plan);
+              setAiSource(d.aiSource ?? null);
+              setWorkoutTitle(
+                d.workoutTitle || cleanArrows(d.plan.hevyPostRoutinePayload.routine.title)
+              );
+              setTitleTouched(Boolean(d.titleTouched));
+              setSlotOverrides(d.slotOverrides ?? {});
+              setCustomExTitles(d.customExTitles ?? {});
+            }
+          } catch {
+            // Ignore malformed draft
+          }
+        }
         if (savedRaw) {
           const parsed: PersistedState = JSON.parse(savedRaw);
           if (parsed.themeOverride) setThemeOverride(parsed.themeOverride);
@@ -1171,6 +1249,13 @@ function MainScreen() {
   };
 
   const handleSignOut = async () => {
+    const activeVault = vaultToken;
+    if (activeVault) {
+      fetch(`${API_BASE}/api/hevy/oauth/disconnect`, {
+        method: "POST",
+        headers: buildHeaders(false, activeVault)
+      }).catch(() => undefined);
+    }
     setVaultToken(null);
     setHevyConnected(false);
     setHevyUsername(null);
@@ -1824,6 +1909,7 @@ function MainScreen() {
               onPress={() => {
                 setByokDraft(byokKey);
                 setKeyCheckState({ status: "idle" });
+                setSettingsTab("prefs");
                 setShowSettingsModal(true);
               }}
               style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
@@ -1876,6 +1962,11 @@ function MainScreen() {
             <Pressable
               onPress={() => {
                 setByokDraft(byokKey);
+                setSettingsTab("prefs");
+                if (!byokKey.trim()) {
+                  setKeyMode("mine");
+                  void persistLocal({ aiKeyMode: "mine" });
+                }
                 setShowSettingsModal(true);
               }}
               style={[styles.pillChip, { height: 28, backgroundColor: colors.card, borderColor: colors.border }]}
@@ -1921,8 +2012,24 @@ function MainScreen() {
             {!tipDismissed && (
               <View style={[styles.tipStrip, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <Text style={{ flex: 1, fontSize: 12.5, color: colors.secondary }}>
-                  Paste or share a reel → review Rack Sheet → Save to Hevy.
+                  Paste or share a reel → adapt to your gym → Save to Hevy.
                 </Text>
+                <Pressable
+                  testID="open-setup-guide-btn"
+                  onPress={() => {
+                    setByokDraft(byokKey);
+                    setSettingsTab("guide");
+                    setShowSettingsModal(true);
+                  }}
+                  style={[
+                    styles.pillChip,
+                    { height: 26, paddingHorizontal: 9, backgroundColor: colors.tile, borderColor: colors.border }
+                  ]}
+                >
+                  <Text style={{ fontSize: 11.5, fontWeight: "600", color: colors.ink }}>
+                    Setup guide
+                  </Text>
+                </Pressable>
                 <Pressable
                   testID="dismiss-tip-btn"
                   onPress={() => {
@@ -2337,6 +2444,7 @@ function MainScreen() {
                       setPlan(null);
                       setExtract(null);
                       setAiSource(null);
+                      void persistDraft(null);
                     }}
                     style={[styles.circleBtn, { backgroundColor: colors.tile, borderColor: colors.border }]}
                   >
@@ -2987,7 +3095,10 @@ function MainScreen() {
             </View>
 
             {!hevyConnected ? (
-              <View style={styles.emptyWrap}>
+              <View style={[styles.emptyWrap, { gap: 10 }]}>
+                <Text style={{ color: colors.secondary, fontSize: 13.5, textAlign: "center" }}>
+                  Connect Hevy to view, rename, or add exercises into your routines.
+                </Text>
                 <Pressable
                   testID="routines-connect-btn"
                   onPress={() => void handleConnectHevy()}
@@ -2997,8 +3108,14 @@ function MainScreen() {
                 </Pressable>
               </View>
             ) : routines.length === 0 ? (
-              <View style={styles.emptyWrap}>
+              <View style={[styles.emptyWrap, { gap: 10 }]}>
                 <Text style={{ color: colors.muted, fontSize: 13.5 }}>No routines in Hevy yet.</Text>
+                <Pressable
+                  onPress={() => setActiveTab("import")}
+                  style={[styles.pillChip, { backgroundColor: colors.accent, borderColor: colors.accent }]}
+                >
+                  <Text style={styles.primaryChipText}>Import a workout</Text>
+                </Pressable>
               </View>
             ) : (
               routines.map((r, idx) => {
@@ -3332,9 +3449,14 @@ function MainScreen() {
             {showGymScanPanel && (
               <View style={[styles.exDrawer, { marginLeft: 0, backgroundColor: colors.tile }]}>
                 <View style={styles.titleRow}>
-                  <Text style={{ fontSize: 13, fontWeight: "700", color: colors.ink }}>
-                    Gym photos ({scanPhotos.length}/6)
-                  </Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 13, fontWeight: "700", color: colors.ink }}>
+                      Gym photos ({scanPhotos.length}/6)
+                    </Text>
+                    <Text style={{ fontSize: 12, color: colors.muted }}>
+                      Snap wide shots of your dumbbell rack, benches, and machines. Photos aren&apos;t stored.
+                    </Text>
+                  </View>
                   <Pressable onPress={() => setShowGymScanPanel(false)} hitSlop={8}>
                     <Text style={{ fontSize: 17, color: colors.secondary }}>×</Text>
                   </Pressable>
@@ -3688,6 +3810,30 @@ function MainScreen() {
               </Pressable>
             </View>
 
+            {plan && (
+              <View
+                style={[
+                  styles.customPreviewCard,
+                  { backgroundColor: colors.tile, borderColor: colors.border }
+                ]}
+              >
+                <Text style={{ fontSize: 13, fontWeight: "700", color: colors.ink }}>
+                  {workoutTitle.trim() || plan.hevyPostRoutinePayload.routine.title} ·{" "}
+                  {plan.slots.length} {plan.slots.length === 1 ? "move" : "moves"} ·{" "}
+                  {plan.hevyPostRoutinePayload.routine.exercises.reduce(
+                    (sum, ex) => sum + ex.sets.length,
+                    0
+                  )}{" "}
+                  sets
+                </Text>
+                <Text style={{ fontSize: 12, color: colors.secondary }}>
+                  {(plan.newCustomMintCount ?? 0) > 0
+                    ? `Creates ${plan.newCustomMintCount} new custom exercise${(plan.newCustomMintCount ?? 0) === 1 ? "" : "s"} · Train & log sets in Hevy`
+                    : "Matches existing Hevy library · Train & log sets in Hevy"}
+                </Text>
+              </View>
+            )}
+
             <View style={styles.pillsRow}>
               <Pressable
                 onPress={() => setSyncMode("create")}
@@ -3915,7 +4061,7 @@ function MainScreen() {
           >
             <View style={styles.titleRow}>
               <Text style={[styles.pageHeading, { color: colors.ink, fontSize: 18 }]}>
-                Settings
+                {settingsTab === "guide" ? "Setup & Guide" : "Settings"}
               </Text>
               <Pressable
                 testID="close-settings-btn"
@@ -3925,6 +4071,323 @@ function MainScreen() {
                 <Text style={{ color: colors.secondary, fontSize: 17 }}>×</Text>
               </Pressable>
             </View>
+
+            <View style={[styles.modeSwitch, { backgroundColor: colors.tile }]}>
+              <Pressable
+                testID="settings-tab-prefs"
+                onPress={() => setSettingsTab("prefs")}
+                style={[styles.modeBtn, { height: 34 }, settingsTab === "prefs" && { backgroundColor: colors.card }]}
+              >
+                <Text
+                  style={[
+                    styles.modeBtnText,
+                    { fontSize: 13, color: settingsTab === "prefs" ? colors.ink : colors.secondary }
+                  ]}
+                >
+                  Preferences
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="settings-tab-guide"
+                onPress={() => setSettingsTab("guide")}
+                style={[styles.modeBtn, { height: 34 }, settingsTab === "guide" && { backgroundColor: colors.card }]}
+              >
+                <Text
+                  style={[
+                    styles.modeBtnText,
+                    { fontSize: 13, color: settingsTab === "guide" ? colors.ink : colors.secondary }
+                  ]}
+                >
+                  Setup &amp; Guide
+                </Text>
+              </Pressable>
+            </View>
+
+            <ScrollView
+              style={{ maxHeight: 470 }}
+              contentContainerStyle={{ gap: 11 }}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {settingsTab === "guide" ? (
+                <View style={{ gap: 9 }}>
+                  {/* Step 1: Connect Hevy */}
+                  <View
+                    style={[
+                      styles.setupStepCard,
+                      { backgroundColor: colors.tile, borderColor: colors.border }
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.setupStepNum,
+                        {
+                          backgroundColor: hevyConnected ? colors.okBg : colors.card,
+                          borderColor: hevyConnected ? colors.okBorder : colors.borderStrong
+                        }
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                          color: hevyConnected ? colors.ok : colors.secondary
+                        }}
+                      >
+                        {hevyConnected ? "✓" : "1"}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <View style={styles.titleRow}>
+                        <Text style={{ fontSize: 13.5, fontWeight: "700", color: colors.ink }}>
+                          Connect Hevy
+                        </Text>
+                        {hevyConnected ? (
+                          <Text style={{ fontSize: 12, fontWeight: "700", color: colors.ok }}>
+                            @{hevyUsername ?? "connected"}
+                          </Text>
+                        ) : (
+                          <Pressable
+                            onPress={() => {
+                              setShowSettingsModal(false);
+                              void handleConnectHevy();
+                            }}
+                            style={[
+                              styles.pillChip,
+                              { height: 28, backgroundColor: colors.accent, borderColor: colors.accent }
+                            ]}
+                          >
+                            <Text style={styles.primaryChipText}>Connect</Text>
+                          </Pressable>
+                        )}
+                      </View>
+                      <Text style={{ fontSize: 12, color: colors.secondary }}>
+                        Creates custom exercises &amp; saves routines to Hevy. You train &amp; log sets in the Hevy app.
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Step 2: Set Up Your Gym */}
+                  <View
+                    style={[
+                      styles.setupStepCard,
+                      { backgroundColor: colors.tile, borderColor: colors.border }
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.setupStepNum,
+                        {
+                          backgroundColor:
+                            gyms.length > 1 || missingCount > 0 ? colors.okBg : colors.card,
+                          borderColor:
+                            gyms.length > 1 || missingCount > 0
+                              ? colors.okBorder
+                              : colors.borderStrong
+                        }
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                          color:
+                            gyms.length > 1 || missingCount > 0 ? colors.ok : colors.secondary
+                        }}
+                      >
+                        {gyms.length > 1 || missingCount > 0 ? "✓" : "2"}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <View style={styles.titleRow}>
+                        <Text style={{ fontSize: 13.5, fontWeight: "700", color: colors.ink }}>
+                          Set Up Your Gym
+                        </Text>
+                        <Pressable
+                          onPress={() => {
+                            setShowSettingsModal(false);
+                            setActiveTab("gym");
+                          }}
+                          style={[
+                            styles.pillChip,
+                            { height: 28, backgroundColor: colors.card, borderColor: colors.border }
+                          ]}
+                        >
+                          <Text style={[styles.pillText, { color: colors.ink }]}>Open Gym</Text>
+                        </Pressable>
+                      </View>
+                      <Text style={{ fontSize: 12, color: colors.secondary }}>
+                        Active: {activeGym.name} ({16 - missingCount}/16 stations · {activeGym.unitSystem}). Scan up to 6 photos or toggle missing gear once so every reel auto-adapts.
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Step 3: AI Key */}
+                  <View
+                    style={[
+                      styles.setupStepCard,
+                      { backgroundColor: colors.tile, borderColor: colors.border }
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.setupStepNum,
+                        {
+                          backgroundColor:
+                            (keyMode === "mine" && Boolean(byokKey.trim())) ||
+                            keyMode === "free_pool"
+                              ? colors.okBg
+                              : colors.card,
+                          borderColor:
+                            (keyMode === "mine" && Boolean(byokKey.trim())) ||
+                            keyMode === "free_pool"
+                              ? colors.okBorder
+                              : colors.borderStrong
+                        }
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: "700",
+                          color:
+                            (keyMode === "mine" && Boolean(byokKey.trim())) ||
+                            keyMode === "free_pool"
+                              ? colors.ok
+                              : colors.secondary
+                        }}
+                      >
+                        {(keyMode === "mine" && Boolean(byokKey.trim())) ||
+                        keyMode === "free_pool"
+                          ? "✓"
+                          : "3"}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <View style={styles.titleRow}>
+                        <Text style={{ fontSize: 13.5, fontWeight: "700", color: colors.ink }}>
+                          AI Video &amp; Photo Key
+                        </Text>
+                        <Pressable
+                          onPress={() => {
+                            setSettingsTab("prefs");
+                            if (!byokKey.trim()) {
+                              setKeyMode("mine");
+                              void persistLocal({ aiKeyMode: "mine" });
+                            }
+                          }}
+                          style={[
+                            styles.pillChip,
+                            { height: 28, backgroundColor: colors.card, borderColor: colors.border }
+                          ]}
+                        >
+                          <Text style={[styles.pillText, { color: colors.ink }]}>
+                            {keyMode === "mine" && byokKey.trim() ? "Manage key" : "Add free key"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                      <Text style={{ fontSize: 12, color: colors.secondary }}>
+                        {keyMode === "mine" && byokKey.trim()
+                          ? "Using your personal Google AI Studio key (stored in device SecureStore)."
+                          : "Works out of the box on the shared free pool — or add a free Google AI Studio key in 15s for unlimited scans."}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Step 4: Phone Share Sheet */}
+                  <View
+                    style={[
+                      styles.setupStepCard,
+                      { backgroundColor: colors.tile, borderColor: colors.border }
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.setupStepNum,
+                        { backgroundColor: colors.card, borderColor: colors.borderStrong }
+                      ]}
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: "700", color: colors.secondary }}>
+                        4
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <View style={styles.titleRow}>
+                        <Text style={{ fontSize: 13.5, fontWeight: "700", color: colors.ink }}>
+                          Share From YouTube &amp; IG
+                        </Text>
+                        <Pressable
+                          onPress={() => setShowShareSteps((v) => !v)}
+                          style={[
+                            styles.pillChip,
+                            { height: 28, backgroundColor: colors.card, borderColor: colors.border }
+                          ]}
+                        >
+                          <Text style={[styles.pillText, { color: colors.ink }]}>
+                            {showShareSteps ? "Hide" : "How to"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                      <Text style={{ fontSize: 12, color: colors.secondary }}>
+                        {Platform.OS === "android"
+                          ? "Share workout links or downloaded .mp4 reels directly to ReelToRack."
+                          : "Copy any YouTube/Reel link and tap Paste, or pick a saved video from Photos."}
+                      </Text>
+                      {showShareSteps && (
+                        <View style={{ gap: 4, paddingTop: 3 }}>
+                          <Text style={{ fontSize: 12, color: colors.secondary }}>
+                            • Android: Tap Share in YouTube, Instagram, or Gallery → choose ReelToRack.
+                          </Text>
+                          <Text style={{ fontSize: 12, color: colors.secondary }}>
+                            • iOS: Copy any YouTube/Reel link and tap Paste on Import, or tap Video file to pick a saved clip.
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.customPreviewCard,
+                      { backgroundColor: colors.tile, borderColor: colors.border }
+                    ]}
+                  >
+                    <Text style={{ fontSize: 12.5, fontWeight: "700", color: colors.ink }}>
+                      Supported inputs
+                    </Text>
+                    <Text style={{ fontSize: 12, color: colors.secondary }}>
+                      • YouTube &amp; Shorts: Paste link directly (moves, sets, supersets &amp; 🎥 timestamps).
+                    </Text>
+                    <Text style={{ fontSize: 12, color: colors.secondary }}>
+                      • Instagram &amp; TikTok: Paste link, pick saved .mp4 video, or paste caption.
+                    </Text>
+                    <Text style={{ fontSize: 12, color: colors.secondary }}>
+                      • Custom &amp; Complexes: Auto-creates missing Hevy exercises (guarded at Free tier&apos;s 7-custom &amp; 4-routine caps, with 1-tap Undo).
+                    </Text>
+                  </View>
+
+                  <View style={styles.titleRow}>
+                    <Pressable
+                      onPress={() => {
+                        setTipDismissed(false);
+                        void persistLocal({ tipDismissed: false });
+                        setActiveTab("import");
+                        setSourceMode("link");
+                        setShowSettingsModal(false);
+                      }}
+                      style={[styles.pillChip, { backgroundColor: colors.tile, borderColor: colors.border }]}
+                    >
+                      <Text style={[styles.pillText, { color: colors.ink }]}>Try sample reels</Text>
+                    </Pressable>
+                    <Pressable onPress={() => void RNLinking.openURL(`${API_BASE}/privacy`)} hitSlop={8}>
+                      <Text style={{ fontSize: 12, color: colors.muted, textDecorationLine: "underline" }}>
+                        Privacy
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : (
+                <>
 
             {/* Hevy Account */}
             <View style={[styles.settingsRow, { borderTopColor: colors.border }]}>
@@ -4023,10 +4486,11 @@ function MainScreen() {
                       placeholderTextColor={colors.muted}
                       value={byokDraft}
                       onChangeText={(txt) => {
-                        setByokDraft(txt);
-                        setByokKey(txt.trim());
+                        const cleaned = txt.replace(/["'\s]+/g, "");
+                        setByokDraft(cleaned);
+                        setByokKey(cleaned);
                         setKeyCheckState({ status: "idle" });
-                        void writeSecureItem(SECURE_BYOK_KEY, txt.trim() || null);
+                        void writeSecureItem(SECURE_BYOK_KEY, cleaned || null);
                       }}
                       autoCapitalize="none"
                       autoCorrect={false}
@@ -4095,6 +4559,9 @@ function MainScreen() {
                       {keyCheckState.message}
                     </Text>
                   ) : null}
+                  <Text style={{ fontSize: 11.5, color: colors.muted }}>
+                    1. Open Google AI Studio ↗ · 2. Create free API key (no billing) · 3. Paste &amp; tap Check.
+                  </Text>
                 </>
               )}
 
@@ -4180,23 +4647,32 @@ function MainScreen() {
               </View>
             </View>
 
-            {/* Replay Tips */}
+            {/* Onboarding & Tips */}
             <View style={[styles.settingsRow, { borderTopColor: colors.border }]}>
-              <Text style={[styles.settingsLabel, { color: colors.ink }]}>Tips</Text>
-              <Pressable
-                testID="replay-tips-btn"
-                onPress={() => {
-                  setTipDismissed(false);
-                  void persistLocal({ tipDismissed: false });
-                  setActiveTab("import");
-                  setSourceMode("link");
-                  setShowSettingsModal(false);
-                  setToast({ kind: "ok", text: "Tips & sample reels visible on Import" });
-                }}
-                style={[styles.pillChip, { backgroundColor: colors.tile, borderColor: colors.border }]}
-              >
-                <Text style={[styles.pillText, { color: colors.ink }]}>Replay tips</Text>
-              </Pressable>
+              <Text style={[styles.settingsLabel, { color: colors.ink }]}>Onboarding</Text>
+              <View style={styles.authRow}>
+                <Pressable
+                  testID="open-guide-from-prefs-btn"
+                  onPress={() => setSettingsTab("guide")}
+                  style={[styles.pillChip, { backgroundColor: colors.tile, borderColor: colors.border }]}
+                >
+                  <Text style={[styles.pillText, { color: colors.ink }]}>Setup guide</Text>
+                </Pressable>
+                <Pressable
+                  testID="replay-tips-btn"
+                  onPress={() => {
+                    setTipDismissed(false);
+                    void persistLocal({ tipDismissed: false });
+                    setActiveTab("import");
+                    setSourceMode("link");
+                    setShowSettingsModal(false);
+                    setToast({ kind: "ok", text: "Tips & sample reels visible on Import" });
+                  }}
+                  style={[styles.pillChip, { backgroundColor: colors.tile, borderColor: colors.border }]}
+                >
+                  <Text style={[styles.pillText, { color: colors.ink }]}>Replay tips</Text>
+                </Pressable>
+              </View>
             </View>
 
             {/* Active Gym Summary & Privacy */}
@@ -4211,6 +4687,9 @@ function MainScreen() {
                 </Text>
               </Pressable>
             </View>
+                </>
+              )}
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -4331,6 +4810,22 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     gap: 8
+  },
+  setupStepCard: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    padding: 11,
+    borderRadius: 12,
+    borderWidth: 1
+  },
+  setupStepNum: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
   },
   customPreviewCard: {
     padding: 10,

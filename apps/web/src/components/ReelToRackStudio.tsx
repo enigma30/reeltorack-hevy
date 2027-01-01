@@ -519,7 +519,10 @@ export function ReelToRackStudio() {
   const [scanPreview, setScanPreview] = useState<GymScanPreviewState | null>(null);
   const gymPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Settings Sheet & AI Key Strategy (Mine · Free pool · Off)
+  // Settings Sheet & AI Key Strategy (Mine · Free pool · Off) + Setup Guide Tab
+  const [settingsTab, setSettingsTab] = useState<"prefs" | "guide">("prefs");
+  const [showShareInstallSteps, setShowShareInstallSteps] = useState(false);
+  const [isMobileBrowser, setIsMobileBrowser] = useState(false);
   const [keyMode, setKeyMode] = useState<AiKeyMode>("free_pool");
   const [byokKey, setByokKey] = useState("");
   const [rememberKey, setRememberKey] = useState(false);
@@ -775,6 +778,7 @@ export function ReelToRackStudio() {
           : "light";
     setTheme(initialTheme);
     document.documentElement.setAttribute("data-theme", initialTheme);
+    setIsMobileBrowser(/\b(Android|iPhone|iPad|iPod)\b/i.test(window.navigator.userAgent));
 
     const dismissed = window.localStorage.getItem(TIP_DISMISSED_STORAGE_KEY) === "1";
     setTipDismissed(dismissed);
@@ -1606,8 +1610,11 @@ export function ReelToRackStudio() {
               type="button"
               className="circle-btn"
               aria-label="Settings"
-              title="Settings & Account"
-              onClick={() => setShowSettingsModal(true)}
+              title="Settings & Setup Guide"
+              onClick={() => {
+                setSettingsTab("prefs");
+                setShowSettingsModal(true);
+              }}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <circle cx="12" cy="12" r="3" />
@@ -1635,7 +1642,11 @@ export function ReelToRackStudio() {
                 type="button"
                 className="pill-chip"
                 style={{ height: 28, fontSize: 12 }}
-                onClick={() => setShowSettingsModal(true)}
+                onClick={() => {
+                  setSettingsTab("prefs");
+                  if (!byokKey.trim()) setKeyMode("mine");
+                  setShowSettingsModal(true);
+                }}
               >
                 AI Key ⚙
               </button>
@@ -1650,11 +1661,22 @@ export function ReelToRackStudio() {
                 Undo
               </button>
             )}
-            {toast.openHevy && (
-              <a href="hevy://" className="pill-chip primary" style={{ height: 28, fontSize: 12 }}>
-                Open Hevy
-              </a>
-            )}
+            {toast.openHevy &&
+              (isMobileBrowser ? (
+                <a href="hevy://" className="pill-chip primary" style={{ height: 28, fontSize: 12 }}>
+                  Open Hevy
+                </a>
+              ) : (
+                <a
+                  href="https://hevy.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="pill-chip primary"
+                  style={{ height: 28, fontSize: 12 }}
+                >
+                  Open Hevy ↗
+                </a>
+              ))}
             {toast.kind !== "loading" && (
               <button
                 type="button"
@@ -1678,16 +1700,29 @@ export function ReelToRackStudio() {
           <>
             {!tipDismissed && (
               <div className="tip-strip">
-                <span>Paste or share a reel → review Rack Sheet → Save to Hevy.</span>
-                <button
-                  type="button"
-                  className="circle-btn"
-                  style={{ width: 26, height: 26, border: 0 }}
-                  aria-label="Dismiss tip"
-                  onClick={dismissTip}
-                >
-                  ×
-                </button>
+                <span>Paste or share a reel → adapt to your gym → Save to Hevy.</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="pill-chip"
+                    style={{ height: 26, padding: "0 9px", fontSize: 12 }}
+                    onClick={() => {
+                      setSettingsTab("guide");
+                      setShowSettingsModal(true);
+                    }}
+                  >
+                    Setup guide
+                  </button>
+                  <button
+                    type="button"
+                    className="circle-btn"
+                    style={{ width: 26, height: 26, border: 0 }}
+                    aria-label="Dismiss tip"
+                    onClick={dismissTip}
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
             )}
 
@@ -2548,12 +2583,22 @@ export function ReelToRackStudio() {
 
             {!isConnected ? (
               <div className="quiet-empty">
+                <div>Connect Hevy to view, rename, or add exercises into your routines.</div>
                 <a href="/api/hevy/oauth/start" className="primary-pill-btn" style={{ maxWidth: 240 }}>
                   Connect Hevy
                 </a>
               </div>
             ) : routines.length === 0 ? (
-              <div className="quiet-empty">No routines in Hevy yet.</div>
+              <div className="quiet-empty">
+                <div>No routines in Hevy yet.</div>
+                <button
+                  type="button"
+                  className="pill-chip primary"
+                  onClick={() => setActiveTab("import")}
+                >
+                  Import a workout
+                </button>
+              </div>
             ) : (
               <div className="exercise-rows">
                 {routines.map((r) => {
@@ -2848,9 +2893,14 @@ export function ReelToRackStudio() {
             {showGymScanPanel && (
               <div className="scan-panel">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 13, fontWeight: 650 }}>
-                    Gym photos ({scanPhotos.length}/6)
-                  </span>
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 650 }}>
+                      Gym photos ({scanPhotos.length}/6)
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                      Snap wide shots of your dumbbell rack, benches, and machines. Photos aren&apos;t stored.
+                    </div>
+                  </div>
                   <button
                     type="button"
                     className="circle-btn"
@@ -3143,6 +3193,25 @@ export function ReelToRackStudio() {
               </button>
             </div>
 
+            {plan && (
+              <div className="save-summary-box">
+                <div style={{ fontWeight: 700, color: "var(--text-primary)" }}>
+                  {workoutTitle.trim() || plan.hevyPostRoutinePayload.routine.title} ·{" "}
+                  {plan.slots.length} {plan.slots.length === 1 ? "move" : "moves"} ·{" "}
+                  {plan.hevyPostRoutinePayload.routine.exercises.reduce(
+                    (sum, ex) => sum + ex.sets.length,
+                    0
+                  )}{" "}
+                  sets
+                </div>
+                <div style={{ color: "var(--text-secondary)" }}>
+                  {plan.newCustomMintCount > 0
+                    ? `Creates ${plan.newCustomMintCount} new custom exercise${plan.newCustomMintCount === 1 ? "" : "s"} · Train & log sets in Hevy`
+                    : "Matches existing Hevy library · Train & log sets in Hevy"}
+                </div>
+              </div>
+            )}
+
             <div className="filter-pills" style={{ marginTop: 0 }}>
               <button
                 type="button"
@@ -3292,7 +3361,9 @@ export function ReelToRackStudio() {
         >
           <div className="modal-sheet" role="dialog" aria-modal="true" aria-label="Settings">
             <div className="workout-title-row" style={{ marginBottom: 0 }}>
-              <h2 style={{ fontSize: 18, fontWeight: 750 }}>Settings</h2>
+              <h2 style={{ fontSize: 18, fontWeight: 750 }}>
+                {settingsTab === "guide" ? "Setup & Guide" : "Settings"}
+              </h2>
               <button
                 type="button"
                 className="circle-btn"
@@ -3301,6 +3372,185 @@ export function ReelToRackStudio() {
                 ×
               </button>
             </div>
+
+            <div className="mode-switch" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={settingsTab === "prefs"}
+                className={`mode-btn ${settingsTab === "prefs" ? "active" : ""}`}
+                style={{ height: 34, fontSize: 13 }}
+                onClick={() => setSettingsTab("prefs")}
+              >
+                Preferences
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={settingsTab === "guide"}
+                className={`mode-btn ${settingsTab === "guide" ? "active" : ""}`}
+                style={{ height: 34, fontSize: 13 }}
+                onClick={() => setSettingsTab("guide")}
+              >
+                Setup &amp; Guide
+              </button>
+            </div>
+
+            {settingsTab === "guide" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+                {/* Step 1: Connect Hevy */}
+                <div className="setup-step-card">
+                  <div className={`setup-step-num ${isConnected ? "done" : ""}`}>
+                    {isConnected ? "✓" : "1"}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 13.5, fontWeight: 700 }}>Connect Hevy</span>
+                      {isConnected ? (
+                        <span style={{ fontSize: 12, fontWeight: 650, color: "var(--ok)" }}>
+                          @{sessionState?.username ?? "connected"}
+                        </span>
+                      ) : (
+                        <a
+                          href="/api/hevy/oauth/start"
+                          className="pill-chip primary"
+                          style={{ height: 28, fontSize: 12 }}
+                        >
+                          Connect
+                        </a>
+                      )}
+                    </div>
+                    <div className="settings-sub">
+                      Creates custom exercises &amp; saves routines to Hevy. You train &amp; log sets in the Hevy app.
+                    </div>
+                  </div>
+                </div>
+
+                {/* Step 2: Configure Your Gym */}
+                <div className="setup-step-card">
+                  <div className={`setup-step-num ${gyms.length > 1 || missingCount > 0 ? "done" : ""}`}>
+                    {gyms.length > 1 || missingCount > 0 ? "✓" : "2"}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 13.5, fontWeight: 700 }}>Set Up Your Gym</span>
+                      <button
+                        type="button"
+                        className="pill-chip"
+                        style={{ height: 28, fontSize: 12 }}
+                        onClick={() => {
+                          setShowSettingsModal(false);
+                          setActiveTab("gym");
+                        }}
+                      >
+                        Open Gym
+                      </button>
+                    </div>
+                    <div className="settings-sub">
+                      Active: {activeGym.name} ({16 - missingCount}/16 stations · {activeGym.unitSystem}). Scan up to 6 photos or toggle missing gear once so every reel auto-adapts.
+                    </div>
+                  </div>
+                </div>
+
+                {/* Step 3: AI Key */}
+                <div className="setup-step-card">
+                  <div
+                    className={`setup-step-num ${
+                      (keyMode === "mine" && Boolean(byokKey.trim())) || keyMode === "free_pool"
+                        ? "done"
+                        : ""
+                    }`}
+                  >
+                    {(keyMode === "mine" && Boolean(byokKey.trim())) || keyMode === "free_pool"
+                      ? "✓"
+                      : "3"}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 13.5, fontWeight: 700 }}>AI Video &amp; Photo Key</span>
+                      <button
+                        type="button"
+                        className="pill-chip"
+                        style={{ height: 28, fontSize: 12 }}
+                        onClick={() => {
+                          setSettingsTab("prefs");
+                          if (!byokKey.trim()) setKeyMode("mine");
+                        }}
+                      >
+                        {keyMode === "mine" && byokKey.trim() ? "Manage key" : "Add free key"}
+                      </button>
+                    </div>
+                    <div className="settings-sub">
+                      {keyMode === "mine" && byokKey.trim()
+                        ? "Using your personal Google AI Studio key (stored only on this device)."
+                        : "Runs out of the box on the shared free pool — or add your free Google AI Studio key in 15s for unlimited scans."}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Step 4: Phone Share Sheet */}
+                <div className="setup-step-card">
+                  <div className="setup-step-num">4</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span style={{ fontSize: 13.5, fontWeight: 700 }}>Share From YouTube &amp; IG</span>
+                      <button
+                        type="button"
+                        className="pill-chip"
+                        style={{ height: 28, fontSize: 12 }}
+                        onClick={() => setShowShareInstallSteps((v) => !v)}
+                      >
+                        {showShareInstallSteps ? "Hide" : "How to"}
+                      </button>
+                    </div>
+                    <div className="settings-sub">
+                      Install to your phone home screen for 1-tap Share → ReelToRack.
+                    </div>
+                    {showShareInstallSteps && (
+                      <div style={{ marginTop: 6, fontSize: 12, color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 4 }}>
+                        <div>
+                          <strong>Android:</strong> Chrome ⋮ → <em>Install app</em> (or install the Android app), then share links or saved <code>.mp4</code> reels straight to ReelToRack.
+                        </div>
+                        <div>
+                          <strong>iPhone:</strong> Safari Share → <em>Add to Home Screen</em>, then copy any workout link and tap <em>Paste</em>.
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Quick Tips Summary */}
+                <div className="save-summary-box">
+                  <div style={{ fontWeight: 700, color: "var(--text-primary)" }}>
+                    Supported inputs
+                  </div>
+                  <div style={{ color: "var(--text-secondary)" }}>
+                    • <strong>YouTube / Shorts:</strong> Paste link directly (extracts moves, sets, supersets &amp; 🎥 timestamps).
+                  </div>
+                  <div style={{ color: "var(--text-secondary)" }}>
+                    • <strong>Instagram / TikTok:</strong> Paste link, pick saved <code>.mp4</code> video, or paste the caption.
+                  </div>
+                  <div style={{ color: "var(--text-secondary)" }}>
+                    • <strong>Custom &amp; Complexes:</strong> Auto-creates missing Hevy exercises (guarded at Free tier&apos;s 7-custom &amp; 4-routine caps, with 1-tap Undo).
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <button type="button" className="pill-chip" onClick={replayTips}>
+                    Try sample reels
+                  </button>
+                  <a
+                    href="/privacy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontSize: 12, color: "var(--text-muted)", textDecoration: "underline" }}
+                  >
+                    Privacy
+                  </a>
+                </div>
+              </div>
+            ) : (
+              <>
 
             {/* Hevy Account */}
             <div className="settings-row">
@@ -3375,9 +3625,10 @@ export function ReelToRackStudio() {
                       placeholder="AIza..."
                       value={byokKey}
                       onChange={(e) => {
-                        setByokKey(e.target.value);
+                        const cleaned = e.target.value.replace(/["'\s]+/g, "");
+                        setByokKey(cleaned);
                         setKeyCheckState({ status: "idle" });
-                        persistKeySettings("mine", e.target.value, rememberKey);
+                        persistKeySettings("mine", cleaned, rememberKey);
                       }}
                     />
                     <button
@@ -3445,6 +3696,9 @@ export function ReelToRackStudio() {
                       {keyCheckState.message}
                     </div>
                   )}
+                  <div className="settings-sub">
+                    1. Open Google AI Studio ↗ · 2. Create free API key (no billing needed) · 3. Paste &amp; tap Check.
+                  </div>
                 </>
               )}
 
@@ -3511,12 +3765,21 @@ export function ReelToRackStudio() {
               </div>
             </div>
 
-            {/* Tips Replay */}
+            {/* Tips & Setup Guide */}
             <div className="settings-row">
-              <div className="settings-label">Tips</div>
-              <button type="button" className="pill-chip" onClick={replayTips}>
-                Replay tips
-              </button>
+              <div className="settings-label">Onboarding</div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button
+                  type="button"
+                  className="pill-chip"
+                  onClick={() => setSettingsTab("guide")}
+                >
+                  Setup guide
+                </button>
+                <button type="button" className="pill-chip" onClick={replayTips}>
+                  Replay tips
+                </button>
+              </div>
             </div>
 
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-muted)" }}>
@@ -3533,6 +3796,8 @@ export function ReelToRackStudio() {
                 Privacy
               </a>
             </div>
+              </>
+            )}
           </div>
         </div>
       )}

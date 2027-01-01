@@ -58,6 +58,7 @@ This repository externalizes architecture, deterministic math, API contracts, an
 |---|---|
 | **[`AGENTS.md`](./AGENTS.md)** | Boot sequence, namespace guardrails (`rtr_*`), Gemini 4 SDK rules, and state maintenance protocol. |
 | **[`FEATURES.md`](./FEATURES.md)** | Product & UX specification, multi-tier video ingestion, Free-tier custom exercise guard, and interactive sample flows. |
+| **[`docs/ONBOARDING_AND_CUJS.md`](./docs/ONBOARDING_AND_CUJS.md)** | Step-by-step Onboarding & Setup CUJs (`O-01`…`O-05`) and Daily Core/Edge-Case CUJs (`C-01`…`C-08`) across Web, PWA, Android, and iOS. |
 | **[`ARCHITECTURE.md`](./ARCHITECTURE.md)** | Monorepo package structure (`@reeltorack/*`), API route contracts, Firestore `rtr_*` data models, PWA Share Target, and Cloud Run config. |
 | **[`PROGRESSION.md`](./PROGRESSION.md)** | Deterministic math specifications: Native-First template scoring, Biomechanical Gym-Swap Matrix, `lb`/`kg` hardware quantization, and Webhook Double Progression. |
 | **[`docs/HEVY_API_REFERENCE.md`](./docs/HEVY_API_REFERENCE.md)** | Verified Hevy OpenAPI schemas, enum lists, OAuth 2.0 & `Hevy-Signature` webhook contracts, and live-server response quirks. |

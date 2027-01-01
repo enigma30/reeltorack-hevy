@@ -33,7 +33,9 @@ ReelToRack focuses exclusively on pre-workout compilation and post-workout progr
 
 Both the Web/PWA (`apps/web`) and native Android/iOS (`mobile-expo`) apps share an identical, icon-driven, low-text layout:
 - **Top Bar:** Only the `[R2R] ReelToRack` mark on the left and a single **Settings Gear (`⚙`)** button on the right (displaying a small green status dot when connected to Hevy).
-- **Settings Sheet (`⚙`):** Houses all onboarding and utility preferences (`Hevy Account` Connect / Sign out, **`AI Key`** `My key` · `Free pool` · `Off` with live `Check` / `Clear` / `Remember`, `Appearance` Light / Dark, `Units` `lb` / `kg`, `Replay tips`, active gym summary, and `/privacy` link) so the main workspace stays clean and uncluttered.
+- **Settings Sheet (`⚙`):** Houses all onboarding and utility preferences via a clean **`Preferences` / `Setup & Guide`** switch:
+  - **`Preferences`:** `Hevy Account` Connect / Sign out, `AI Key` (`My key` · `Free pool` · `Off` with live `Check` / `Clear` / `Remember`), `Appearance` Light / Dark, `Units` `lb` / `kg`, `Setup guide` + `Replay tips`, active gym summary, and `/privacy` link.
+  - **`Setup & Guide`:** Interactive 4-step setup checklist with live `✓` completion indicators (`1. Connect Hevy`, `2. Set Up Your Gym`, `3. AI Video & Photo Key`, `4. Share From YouTube & IG` phone install steps) plus concise input & Free-tier cap guides (full specification in [`docs/ONBOARDING_AND_CUJS.md`](./docs/ONBOARDING_AND_CUJS.md)).
 - **3 Main Tabs:** **`Import`** · **`Routines`** · **`Gym`**.
 
 ### Tab 1: **`Import`** *(Default Landing Screen)*

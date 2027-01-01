@@ -153,6 +153,9 @@
 - [x] **`T-041` Synchronize Privacy Policy, Repo Docs, Cloud Run Deploy & Signed Android `.aab` (`versionCode: 9`)**
   - **Files:** `apps/web/src/app/privacy/page.tsx`, `TODO.md`, `HANDOVER.md`, `FEATURES.md`, `ARCHITECTURE.md`
   - **Verified:** `pnpm typecheck && pnpm test && pnpm build:web`
+- [x] **`T-042` Interactive 4-Step `Setup & Guide` in `⚙`, Pre-Save Summary, Mobile OAuth Draft Continuity & Onboarding Playbook (`versionCode: 10`)**
+  - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`, `apps/web/src/app/globals.css`, `apps/web/test/api-routes.test.ts`, `mobile-expo/App.tsx`, `mobile-expo/app.json`, `docs/ONBOARDING_AND_CUJS.md`, `README.md`, `FEATURES.md`
+  - **Verified:** `pnpm -r typecheck && pnpm test && pnpm build:web && (cd mobile-expo && npm run typecheck && npx @expo/agent-cli doctor)` (`52/52` Vitest tests, `20/20` `expo-doctor`)
 
 ---
 

@@ -6,12 +6,12 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2026-12-26T12:15:00-08:00`
-- **Active Phase:** **Production Live v1.2 (`T-000`..`T-041`: `Import · Routines · Gym` Shell, Dual BYOK + Unbilled Free-Pool Gemini Key Strategy, Pre-Parsed Real YouTube Sample Chips, Custom Exercise Preview Card, & Multi-Photo Gym Equipment Scanner)**
-- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00020-mx5`)
+- **Last Updated:** `2026-12-31T20:20:00-08:00`
+- **Active Phase:** **Production Live v1.2.1 (`T-000`..`T-042`: Interactive 4-Step `Setup & Guide` in `⚙`, Pre-Flight Hevy Save Summary, Mobile OAuth Draft Persistence, Server Sign-Out & Cross-Platform Onboarding CUJs)**
+- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00021`)
 - **EAS Project:** `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`)
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
-- **Next Atomic Action:** Upload signed `.aab` (`versionCode: 9`, `dist-android/reeltorack-hevy-1.0.0-vc9.aab`) to Google Play Internal Testing and verify testers' feedback on real devices.
+- **Next Atomic Action:** Upload signed `.aab` (`versionCode: 10`, `dist-android/reeltorack-hevy-1.0.0-vc10.aab`) to Google Play Internal Testing and collect tester feedback.
 
 ---
 
@@ -54,6 +54,12 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2026-12-31 20:20 PST` — Session #19 (v1.2.1 Interactive 4-Step `Setup & Guide`, Pre-Flight Save Summary, Mobile OAuth Draft Continuity & Onboarding CUJ Playbook)
+- Completed `T-042` across Web/PWA (`apps/web`), Native iOS/Android (`mobile-expo`), and `docs/ONBOARDING_AND_CUJS.md`:
+  1. **Interactive 4-Step `Setup & Guide` in `⚙` (`Preferences` / `Setup & Guide`):** Added a segmented view inside Settings (plus a 1-tap `Setup guide` chip on the dismissible first-run banner on `Import`) with live `✓` checkmarks across `1. Connect Hevy`, `2. Set Up Your Gym`, `3. AI Video & Photo Key`, and `4. Share From YouTube & IG` (Android Play / Chrome PWA Share Target + iPhone Safari Add to Home Screen steps), plus Supported Inputs & Hevy Free-Tier limits (`7` custom exercises, `4` routines, `150` sets).
+  2. **UX & Edge-Case Hardening:** Added viewport-safe scrolling on `.modal-sheet` (`max-height: min(86vh, 680px)` on Web, inner `<ScrollView>` on Mobile), a 2-line pre-flight summary inside `Save to Hevy` (`Moves · Sets · New custom exercises · Train & log sets in Hevy`), platform-smart `Open Hevy` handoff (`hevy://` on mobile vs `https://hevy.com` on desktop), empty/disconnected `Routines` guidance with `Import a workout` CTA, `AI Key ⚙` auto-focusing `My key` + quote/whitespace sanitization + 3-step Google AI Studio helper, and a 1-line photo hint in `Scan gym`.
+  3. **Mobile Parity (`versionCode: 10`):** Added `AsyncStorage` pre-OAuth Rack Sheet draft persistence (`reeltorack_mobile_draft_v1`) so compiled drafts survive OS reloads during external browser OAuth and auto-open `Save to Hevy` on `?hevy=connected`, and wired mobile `Sign out` to `POST /api/hevy/oauth/disconnect` (`52/52` Vitest tests, `20/20` `expo-doctor`).
 
 ### `2026-12-26 12:15 PST` — Session #18 (v1.2 Hero-Flow Polish, Dual BYOK + Unbilled Free-Pool Key Strategy & Multi-Photo Gym Scanner)
 - Completed all 14 v1.2 tasks (`T-028`..`T-041`) across Backend, Web/PWA (`apps/web`), and Native iOS/Android (`mobile-expo`):

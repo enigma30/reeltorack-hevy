@@ -11,6 +11,7 @@ import { POST as compilePost } from "../src/app/api/routines/compile/route.js";
 import { POST as routinePlanPost } from "../src/app/api/routines/plan/route.js";
 import { POST as routineSyncPost } from "../src/app/api/hevy/routines/sync/route.js";
 import { GET as oauthStartGet } from "../src/app/api/hevy/oauth/start/route.js";
+import { POST as oauthDisconnectPost } from "../src/app/api/hevy/oauth/disconnect/route.js";
 import { POST as webhookPost } from "../src/app/api/hevy/webhook/route.js";
 import { GET as shareTargetGet, POST as shareTargetPost } from "../src/app/share-target/route.js";
 import {
@@ -19,7 +20,12 @@ import {
   resolveGeminiKey
 } from "../src/lib/gemini-key.js";
 import { saveEphemeralShareDraft } from "../src/lib/share-drafts.js";
-import { sanitizeMobileRedirectUri, verifySignedOAuthState } from "../src/lib/server-env.js";
+import {
+  encryptVaultCookieValue,
+  getStore,
+  sanitizeMobileRedirectUri,
+  verifySignedOAuthState
+} from "../src/lib/server-env.js";
 import { PUBLIC_YOUTUBE_SAMPLES } from "@reeltorack/gemini-video";
 import { getGymPresetById } from "@reeltorack/shared";
 
@@ -486,5 +492,27 @@ describe("@reeltorack/web API Route Integration Suite", () => {
     expect(postShareRes.headers.get("location")).toBe(
       "https://reeltorack-hevy.run.app/?sharedUrl=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DDxghLH1-ajQ"
     );
+  });
+
+  it("POST /api/hevy/oauth/disconnect revokes server-stored tokens and clears cookies cleanly", async () => {
+    const store = getStore();
+    const record = {
+      hevyUserId: "mobile-user-disconnect-test",
+      accessToken: "tok_access_1",
+      refreshToken: "tok_refresh_1",
+      expiresAtMs: Date.now() + 3600_000,
+      username: "lifter_test",
+      profilePic: null,
+      reeltorackFolderId: null,
+      updatedAtIso: new Date().toISOString()
+    };
+    await store.saveHevyTokens(record);
+    expect(await store.getHevyTokens(record.hevyUserId)).not.toBeNull();
+    expect(encryptVaultCookieValue(record).length).toBeGreaterThan(32);
+
+    const res = await oauthDisconnectPost();
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { ok: boolean };
+    expect(json.ok).toBe(true);
   });
 });

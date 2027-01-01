@@ -11,7 +11,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.reeltorack.hevy",
-      "buildNumber": "9",
+      "buildNumber": "10",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSCameraUsageDescription": "Take up to 6 photos of your gym equipment so ReelToRack adapts Hevy routines to your available weights and machines.",
@@ -23,7 +23,7 @@
     },
     "android": {
       "package": "com.reeltorack.hevy",
-      "versionCode": 9,
+      "versionCode": 10,
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#1D7AFC"
