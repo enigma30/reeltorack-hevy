@@ -1017,3 +1017,46 @@ export function applyDisableHardwareToGym<
     specificHardware: nextHw
   };
 }
+
+export function scalePrescribedLoadForAlternative(params: {
+  previousLoad: { value: number; unit: "lb" | "kg" } | null | undefined;
+  previousEquipmentCategory?: string;
+  nextAlternative: {
+    equipmentCategory: string;
+    exerciseType: "weight_reps" | "bodyweight_reps" | "duration";
+  };
+  gym: {
+    unitSystem: "lb" | "kg";
+    increments: {
+      dumbbellMax: number;
+      dumbbellStep: number;
+    };
+  };
+}): { value: number; unit: "lb" | "kg" } | null {
+  const { previousLoad, previousEquipmentCategory, nextAlternative, gym } = params;
+  if (nextAlternative.exerciseType !== "weight_reps" || !previousLoad || previousLoad.value <= 0) {
+    return null;
+  }
+  const prevCat = previousEquipmentCategory ?? "";
+  const nextCat = nextAlternative.equipmentCategory;
+  const valInGymUnit =
+    previousLoad.unit === gym.unitSystem
+      ? previousLoad.value
+      : gym.unitSystem === "lb"
+        ? previousLoad.value * 2.20462262
+        : previousLoad.value * 0.45359237;
+
+  if (nextCat === "dumbbell") {
+    const step = gym.increments.dumbbellStep || (gym.unitSystem === "kg" ? 2.5 : 5);
+    const maxDb = gym.increments.dumbbellMax > 0 ? gym.increments.dumbbellMax : (gym.unitSystem === "kg" ? 45 : 100);
+    const scaled = prevCat === "dumbbell" ? valInGymUnit : valInGymUnit * 0.45;
+    const snapped = Math.max(step, Math.min(maxDb, Math.round(scaled / step) * step));
+    return { value: snapped, unit: gym.unitSystem };
+  }
+
+  if (prevCat && prevCat !== nextCat) {
+    return null;
+  }
+
+  return previousLoad;
+}

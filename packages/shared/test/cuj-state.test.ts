@@ -13,6 +13,7 @@ import {
   repairAiKeyModeOnBoot,
   resolveMovementHardwareDisableOption,
   resolveSetupChecklist,
+  scalePrescribedLoadForAlternative,
   shouldRestorePersistedDraft,
   summarizeGymAdaptations
 } from "../src/index.js";
@@ -449,5 +450,15 @@ describe("v1.3 CUJ & state-honesty helpers (T-043 .. T-057)", () => {
     });
     expect(mobileAlts.some((a) => a.title === "Triceps Rope Pushdown")).toBe(true);
     expect(mobileAlts.some((a) => a.title.includes("Barbell"))).toBe(false);
+
+    // 5. Cross-equipment swap (Barbell 135 lb -> Goblet Squat Dumbbell) scales load to 60 lb (< dumbbellMax)
+    expect(
+      scalePrescribedLoadForAlternative({
+        previousLoad: { value: 135, unit: "lb" },
+        previousEquipmentCategory: "barbell",
+        nextAlternative: { equipmentCategory: "dumbbell", exerciseType: "weight_reps" },
+        gym: commercial
+      })
+    ).toEqual({ value: 60, unit: "lb" });
   });
 });

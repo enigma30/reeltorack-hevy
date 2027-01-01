@@ -28,6 +28,7 @@ import {
   repairAiKeyModeOnBoot,
   resolveMovementHardwareDisableOption,
   resolveSetupChecklist,
+  scalePrescribedLoadForAlternative,
   shouldRestorePersistedDraft,
   summarizeGymAdaptations,
   VideoWorkoutExtract
@@ -1423,7 +1424,12 @@ export function ReelToRackStudio() {
         isChainedComplex: Boolean(alt.isChainedComplex),
         durationSeconds: isDur ? (m.durationSeconds ?? 60) : null,
         repRange: isDur ? null : (m.repRange ?? { start: 8, end: 12 }),
-        prescribedLoad: alt.exerciseType === "weight_reps" ? m.prescribedLoad : null
+        prescribedLoad: scalePrescribedLoadForAlternative({
+          previousLoad: m.prescribedLoad,
+          previousEquipmentCategory: m.requiredEquipmentCategory,
+          nextAlternative: alt,
+          gym: activeGym
+        })
       };
     });
     const nextOverrides = { ...slotOverrides };
