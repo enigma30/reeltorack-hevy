@@ -206,6 +206,9 @@
 - [x] **`T-057` First-Run Locale Unit Inference (`lb` vs `kg`), Synchronized Docs & Signed `.aab` (`versionCode: 11`)**
   - **Files:** `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `mobile-expo/app.json`, `docs/ONBOARDING_AND_CUJS.md`, `FEATURES.md`, `HANDOVER.md`
   - **Verified:** `pnpm -r typecheck && pnpm test && pnpm build:web && (cd mobile-expo && npm run typecheck && npx @expo/agent-cli doctor)`
+- [x] **`T-058` v1.3.1 Post-Audit Lifecycle, Offline Recompile, Platform-Honest Step 4 & Per-Slot `Keep original` Override (`versionCode: 12`)**
+  - **Files:** `packages/shared/src/cuj-state.ts`, `packages/shared/test/cuj-state.test.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`, `mobile-expo/app.json`
+  - **Verified:** `pnpm -r typecheck && pnpm test && pnpm build:web && (cd mobile-expo && npm run typecheck && npx @expo/agent-cli doctor)` (`61/61` Vitest tests, `20/20` `expo-doctor`, Cloud Run `reeltorack-hevy-00023-plh`, iPhone 18 Pro + Android 14 simulator verification)
 
 ---
 

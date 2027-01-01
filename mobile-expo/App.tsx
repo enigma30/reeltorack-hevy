@@ -224,6 +224,7 @@ interface PersistedState {
   activeGymId?: string;
   gyms?: GymProfile[];
   gymConfirmedAt?: string | null;
+  shareIntentSeen?: boolean;
 }
 
 interface PersistedMobileDraft {
@@ -233,6 +234,7 @@ interface PersistedMobileDraft {
   workoutTitle: string;
   titleTouched: boolean;
   slotOverrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">;
+  skipAdaptSlots?: number[];
   customExTitles: Record<number, string>;
   updatedAtMs?: number;
   savedAtIso?: string | null;
@@ -749,6 +751,7 @@ function MainScreen() {
   const [serverGeminiConfigured, setServerGeminiConfigured] = useState(true);
   const [freePoolCooldown, setFreePoolCooldown] = useState(false);
   const [gymConfirmedAt, setGymConfirmedAt] = useState<string | null>(null);
+  const [shareIntentSeen, setShareIntentSeen] = useState(false);
   const [quickPresetDismissed, setQuickPresetDismissed] = useState(false);
   const [showAdaptationDetails, setShowAdaptationDetails] = useState(false);
   const [savedReceipt, setSavedReceipt] = useState<MobileSavedReceipt | null>(null);
@@ -786,6 +789,7 @@ function MainScreen() {
   const [workoutTitle, setWorkoutTitle] = useState("");
   const [titleTouched, setTitleTouched] = useState(false);
   const [slotOverrides, setSlotOverrides] = useState<Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">>({});
+  const [skipAdaptSlots, setSkipAdaptSlots] = useState<number[]>([]);
   const [customExTitles, setCustomExTitles] = useState<Record<number, string>>({});
   const [expandedSlotIdx, setExpandedSlotIdx] = useState<number | null>(null);
   const [editingSlotIdx, setEditingSlotIdx] = useState<number | null>(null);
@@ -946,6 +950,7 @@ function MainScreen() {
         workoutTitle,
         titleTouched,
         slotOverrides,
+        skipAdaptSlots,
         customExTitles,
         updatedAtMs: Date.now(),
         savedAtIso: null
@@ -958,6 +963,7 @@ function MainScreen() {
     workoutTitle,
     titleTouched,
     slotOverrides,
+    skipAdaptSlots,
     customExTitles,
     savedReceipt,
     persistDraft
@@ -1023,6 +1029,7 @@ function MainScreen() {
       setSocialRescue(null);
       setShowRackGymPicker(false);
       setSlotOverrides({});
+      setSkipAdaptSlots([]);
       setCustomExTitles({});
       setExpandedSlotIdx(null);
       setEditingSlotIdx(null);
@@ -1248,6 +1255,8 @@ function MainScreen() {
       if (!incomingUrl) return;
       const trimmed = incomingUrl.trim();
       if (trimmed.startsWith("content://") || trimmed.startsWith("file://")) {
+        setShareIntentSeen(true);
+        void persistLocal({ shareIntentSeen: true });
         const clip: SelectedClipAsset = {
           uri: trimmed,
           fileName: "shared-workout.mp4",
@@ -1260,6 +1269,8 @@ function MainScreen() {
         return;
       }
       if (isValidVideoUrl(trimmed)) {
+        setShareIntentSeen(true);
+        void persistLocal({ shareIntentSeen: true });
         setActiveTab("import");
         setSourceMode("link");
         setUrlInput(trimmed);
@@ -1302,6 +1313,7 @@ function MainScreen() {
                   );
                   setTitleTouched(Boolean(d.titleTouched));
                   setSlotOverrides(d.slotOverrides ?? {});
+                  setSkipAdaptSlots(Array.isArray(d.skipAdaptSlots) ? d.skipAdaptSlots : []);
                   setCustomExTitles(d.customExTitles ?? {});
                   hasDraft = true;
                 }
@@ -1319,6 +1331,8 @@ function MainScreen() {
           setToast({ kind: "err", text: `Sign-in failed (${status})` });
         }
         if (sharedVideoUri) {
+          setShareIntentSeen(true);
+          void persistLocal({ shareIntentSeen: true });
           const clip: SelectedClipAsset = {
             uri: sharedVideoUri,
             fileName: "shared-workout.mp4",
@@ -1329,6 +1343,8 @@ function MainScreen() {
           setSelectedClip(clip);
           await extractClipAsset(clip, activeGym);
         } else if (sharedUrl && isValidVideoUrl(sharedUrl)) {
+          setShareIntentSeen(true);
+          void persistLocal({ shareIntentSeen: true });
           setActiveTab("import");
           setSourceMode("link");
           setUrlInput(sharedUrl);
@@ -1369,6 +1385,7 @@ function MainScreen() {
               );
               setTitleTouched(Boolean(d.titleTouched));
               setSlotOverrides(d.slotOverrides ?? {});
+              setSkipAdaptSlots(Array.isArray(d.skipAdaptSlots) ? d.skipAdaptSlots : []);
               setCustomExTitles(d.customExTitles ?? {});
             } else {
               await AsyncStorage.removeItem(MOBILE_DRAFT_KEY);
@@ -1390,6 +1407,7 @@ function MainScreen() {
           if (typeof parsed.tipDismissed === "boolean") setTipDismissed(parsed.tipDismissed);
           if (parsed.aiKeyMode) savedModeFromStorage = parsed.aiKeyMode;
           if (parsed.gymConfirmedAt) setGymConfirmedAt(parsed.gymConfirmedAt);
+          if (parsed.shareIntentSeen) setShareIntentSeen(true);
           if (Array.isArray(parsed.gyms) && parsed.gyms.length > 0) {
             hasSavedGyms = true;
             const clean = sanitizeGymList(parsed.gyms);
@@ -1501,10 +1519,29 @@ function MainScreen() {
       targetGym: GymProfile,
       overrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">,
       titles: Record<number, string>,
+      skipSlots: number[] = skipAdaptSlots,
       keepEditedTitle = titleTouched,
       currentTitle = workoutTitle
     ) => {
       if (!targetExtract) return;
+      const applyOfflineRecompile = () => {
+        const offline = buildMobileOfflineFallback({
+          existingExtract: targetExtract,
+          gym: targetGym,
+          customRoutineTitle: keepEditedTitle ? currentTitle : undefined,
+          customExerciseTitles: titles,
+          skipGymAdaptationSlots: skipSlots
+        });
+        setExtract(offline.extract);
+        setPlan(offline.plan);
+        if (!keepEditedTitle) {
+          setWorkoutTitle(cleanArrows(offline.plan.hevyPostRoutinePayload.routine.title));
+        }
+      };
+      if (!isOnline) {
+        applyOfflineRecompile();
+        return;
+      }
       try {
         const res = await requestWithTimeout(`${API_BASE}/api/routines/compile`, {
           method: "POST",
@@ -1513,6 +1550,7 @@ function MainScreen() {
             extract: targetExtract,
             gymProfile: targetGym,
             slotResolutionOverrides: overrides,
+            skipGymAdaptationSlots: skipSlots,
             useShortNames: true,
             customRoutineTitle: keepEditedTitle ? currentTitle : undefined,
             customExerciseTitles: titles
@@ -1525,12 +1563,14 @@ function MainScreen() {
           if (!keepEditedTitle) {
             setWorkoutTitle(cleanArrows(data.plan.hevyPostRoutinePayload.routine.title));
           }
+        } else {
+          applyOfflineRecompile();
         }
       } catch {
-        // Keep current plan
+        applyOfflineRecompile();
       }
     },
-    [buildHeaders, requestWithTimeout, titleTouched, workoutTitle]
+    [buildHeaders, isOnline, requestWithTimeout, skipAdaptSlots, titleTouched, workoutTitle]
   );
 
   // Inline Workout Preview Mutators (Sets, Reps/Duration, Weight, Remove, Add)
@@ -1565,12 +1605,16 @@ function MainScreen() {
       if (k < slotIdx) nextTitles[k] = val;
       else if (k > slotIdx) nextTitles[k - 1] = val;
     }
+    const nextSkip = skipAdaptSlots
+      .filter((k) => k !== slotIdx)
+      .map((k) => (k > slotIdx ? k - 1 : k));
     setSlotOverrides(nextOverrides);
+    setSkipAdaptSlots(nextSkip);
     setCustomExTitles(nextTitles);
     setExpandedSlotIdx(null);
     setEditingSlotIdx(null);
     const nextExtract: VideoExtract = { ...extract, movements: nextMovements };
-    await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles);
+    await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles, nextSkip);
   };
 
   const handleAppendMovementLine = async () => {
@@ -1616,6 +1660,8 @@ function MainScreen() {
         return;
       }
       const trimmed = clip.trim();
+      setShareIntentSeen(true);
+      void persistLocal({ shareIntentSeen: true });
       const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
       if (urlMatch?.[0] && isValidVideoUrl(urlMatch[0])) {
         setUrlInput(urlMatch[0]);
@@ -1648,6 +1694,8 @@ function MainScreen() {
       quality: 0.8
     });
     if (picked.canceled || !picked.assets?.[0]) return;
+    setShareIntentSeen(true);
+    void persistLocal({ shareIntentSeen: true });
     const asset = picked.assets[0];
     setSelectedClip({
       uri: asset.uri,
@@ -1763,6 +1811,7 @@ function MainScreen() {
             extract,
             gymProfile: activeGym,
             slotResolutionOverrides: slotOverrides,
+            skipGymAdaptationSlots: skipAdaptSlots,
             syncMode,
             targetRoutineId: syncMode === "create" ? null : targetRoutineId,
             useShortNames: true,
@@ -1790,6 +1839,7 @@ function MainScreen() {
           workoutTitle: title,
           titleTouched,
           slotOverrides,
+          skipAdaptSlots,
           customExTitles,
           updatedAtMs: Date.now(),
           savedAtIso: null
@@ -2225,7 +2275,8 @@ function MainScreen() {
         keyCheckStatus: keyCheckState.status,
         serverGeminiConfigured,
         freePoolCooldown,
-        isNativeApp: true
+        isNativeShareTargetApp: Platform.OS === "android",
+        hasReceivedShareIntent: shareIntentSeen
       }),
     [
       byokKey,
@@ -2234,7 +2285,8 @@ function MainScreen() {
       hevyConnected,
       keyCheckState.status,
       keyMode,
-      serverGeminiConfigured
+      serverGeminiConfigured,
+      shareIntentSeen
     ]
   );
   const savePreflight = useMemo(() => {
@@ -2329,6 +2381,16 @@ function MainScreen() {
           <Text style={[styles.toastText, { color: colors.warn }]}>
             Offline — sample workouts &amp; Build Plan still work locally.
           </Text>
+          <Pressable
+            testID="offline-retry-btn"
+            onPress={() => void refreshSession()}
+            style={[
+              styles.pillChip,
+              { height: 28, backgroundColor: colors.card, borderColor: colors.warnBorder }
+            ]}
+          >
+            <Text style={[styles.pillText, { color: colors.warn }]}>Retry</Text>
+          </Pressable>
         </View>
       )}
 
@@ -2580,11 +2642,10 @@ function MainScreen() {
                     />
                     <Pressable
                       testID="import-url-btn"
-                      disabled={!isOnline}
                       onPress={() => void handleImportUrl()}
                       style={[
                         styles.compactBtn,
-                        { backgroundColor: colors.accent, opacity: isOnline ? 1 : 0.5 }
+                        { backgroundColor: colors.accent }
                       ]}
                     >
                       <Text style={styles.compactBtnText}>Import</Text>
@@ -3532,6 +3593,32 @@ function MainScreen() {
                             </View>
                           ) : (
                             <View style={styles.pillsRow}>
+                              {(slot.gymSwapApplied || skipAdaptSlots.includes(slot.slotIndex)) && (
+                                <Pressable
+                                  onPress={() => {
+                                    const isSkipped = skipAdaptSlots.includes(slot.slotIndex);
+                                    const nextSkip = isSkipped
+                                      ? skipAdaptSlots.filter((i) => i !== slot.slotIndex)
+                                      : [...skipAdaptSlots, slot.slotIndex];
+                                    setSavedReceipt(null);
+                                    setSkipAdaptSlots(nextSkip);
+                                    void recompileForGym(
+                                      extract,
+                                      activeGym,
+                                      slotOverrides,
+                                      customExTitles,
+                                      nextSkip
+                                    );
+                                  }}
+                                  style={[styles.pillChip, { backgroundColor: colors.card, borderColor: colors.border }]}
+                                >
+                                  <Text style={[styles.pillText, { color: colors.ink }]}>
+                                    {skipAdaptSlots.includes(slot.slotIndex)
+                                      ? "Adapt to gym"
+                                      : "Keep original"}
+                                  </Text>
+                                </Pressable>
+                              )}
                               {slot.resolution === "CUSTOM_MINT" && (
                                 <Pressable
                                   onPress={() => {
@@ -3702,7 +3789,6 @@ function MainScreen() {
                 ) : (
                   <Pressable
                     testID="save-to-hevy-btn"
-                    disabled={hevyConnected && !isOnline}
                     onPress={() => {
                       if (hevyConnected) {
                         setSyncMode("create");
@@ -3717,8 +3803,7 @@ function MainScreen() {
                       styles.primaryPillBtn,
                       {
                         backgroundColor: colors.accent,
-                        marginTop: 10,
-                        opacity: hevyConnected && !isOnline ? 0.5 : 1
+                        marginTop: 10
                       }
                     ]}
                   >
@@ -4648,6 +4733,27 @@ function MainScreen() {
                     onChangeText={setNewFolderTitle}
                   />
                 )}
+                {!showReplaceOption && routines.length >= 4 && (
+                  <Pressable
+                    onPress={() => {
+                      const firstSafe = routines.find((r) => !isProtectedRoutine(r));
+                      setShowReplaceOption(true);
+                      setSyncMode("replace");
+                      setTargetRoutineId(firstSafe?.id ?? routines[0]?.id ?? null);
+                    }}
+                    style={{ paddingVertical: 2 }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        color: colors.muted,
+                        textDecorationLine: "underline"
+                      }}
+                    >
+                      At 4-routine free limit? Replace an existing routine
+                    </Text>
+                  </Pressable>
+                )}
               </View>
             ) : (
               <ScrollView style={{ maxHeight: 190 }}>
@@ -4707,13 +4813,13 @@ function MainScreen() {
 
             <Pressable
               testID="confirm-save-btn"
-              disabled={Boolean(savePreflight?.exceedsSetCap) || !isOnline}
+              disabled={Boolean(savePreflight?.exceedsSetCap)}
               onPress={() => void handleSaveToHevy()}
               style={[
                 styles.primaryPillBtn,
                 {
                   backgroundColor: colors.accent,
-                  opacity: savePreflight?.exceedsSetCap || !isOnline ? 0.5 : 1
+                  opacity: savePreflight?.exceedsSetCap ? 0.5 : 1
                 }
               ]}
             >
@@ -5022,10 +5128,19 @@ function MainScreen() {
                     <View style={{ flex: 1, gap: 3 }}>
                       <View style={styles.titleRow}>
                         <Text style={{ fontSize: 13.5, fontWeight: "700", color: colors.ink }}>
-                          Share From YouTube &amp; IG
+                          {Platform.OS === "android"
+                            ? "Share From YouTube & IG"
+                            : "Import From YouTube & IG"}
                         </Text>
                         <Pressable
-                          onPress={() => setShowShareSteps((v) => !v)}
+                          onPress={() => {
+                            const next = !showShareSteps;
+                            setShowShareSteps(next);
+                            if (next && Platform.OS !== "android" && !shareIntentSeen) {
+                              setShareIntentSeen(true);
+                              void persistLocal({ shareIntentSeen: true });
+                            }
+                          }}
                           style={[
                             styles.pillChip,
                             {
@@ -5044,7 +5159,9 @@ function MainScreen() {
                       <Text style={{ fontSize: 12, color: colors.secondary }}>
                         {Platform.OS === "android"
                           ? "Ready: share workout links or downloaded .mp4 reels directly to ReelToRack."
-                          : "Ready: copy any YouTube/Reel link and tap Paste, or pick a saved video from Photos."}
+                          : setupChecklist.step4ShareReady
+                            ? "Ready: copy any YouTube/Reel link and tap Paste, or pick a saved video from Photos."
+                            : "Copy any YouTube/Reel link and tap Paste, or pick a saved video from Photos."}
                       </Text>
                       {showShareSteps && (
                         <View style={{ gap: 4, paddingTop: 3 }}>

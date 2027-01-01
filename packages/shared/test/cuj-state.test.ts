@@ -281,4 +281,81 @@ describe("v1.3 CUJ & state-honesty helpers (T-043 .. T-057)", () => {
     expect(inferDefaultUnitSystemFromLocale("en-IN")).toBe("kg");
     expect(mobileCuj.inferDefaultUnitSystemFromLocale("fr-FR")).toBe("kg");
   });
+
+  it("v1.3.1: differentiates Android native Share Sheet vs iOS Paste/Photos readiness and supports offline recompile + skipGymAdaptationSlots", () => {
+    // Android native has OS intentFilters -> Step 4 ready out of the box
+    expect(
+      resolveSetupChecklist({
+        isConnected: false,
+        gymConfirmedAt: null,
+        keyMode: "free_pool",
+        hasPersonalKey: false,
+        isNativeShareTargetApp: true,
+        hasReceivedShareIntent: false
+      }).step4ShareReady
+    ).toBe(true);
+
+    // iOS native has no OS Share Extension in v1 -> Step 4 unchecked until Paste/Photos/How-to used
+    expect(
+      mobileCuj.resolveSetupChecklist({
+        isConnected: false,
+        gymConfirmedAt: null,
+        keyMode: "free_pool",
+        hasPersonalKey: false,
+        isNativeShareTargetApp: false,
+        hasReceivedShareIntent: false
+      }).step4ShareReady
+    ).toBe(false);
+    expect(
+      mobileCuj.resolveSetupChecklist({
+        isConnected: false,
+        gymConfirmedAt: null,
+        keyMode: "free_pool",
+        hasPersonalKey: false,
+        isNativeShareTargetApp: false,
+        hasReceivedShareIntent: true
+      }).step4ShareReady
+    ).toBe(true);
+
+    // Offline recompile: start on Commercial (lb), switch to Hotel (kg), and toggle skipGymAdaptationSlots
+    const commercialLb = buildPresetGymForUnit("commercial", "lb");
+    const initial = buildOfflineWorkoutFallback({
+      sampleId: "sample-yt-bb-complex",
+      gym: commercialLb
+    });
+    expect(initial.plan.slots[0]?.finalDisplayName).toBe("BB DL → H.Clean → OHP");
+
+    const hotelKg = buildPresetGymForUnit("hotel", "kg");
+    const recompiledHotel = buildOfflineWorkoutFallback({
+      existingExtract: initial.extract,
+      gym: hotelKg,
+      customRoutineTitle: "Hotel Complex"
+    });
+    expect(recompiledHotel.plan.hevyPostRoutinePayload.routine.title).toBe("Hotel Complex");
+    expect(recompiledHotel.plan.slots[0]?.finalDisplayName).toBe("DB RDL → H.Clean → OHP");
+    expect(recompiledHotel.plan.slots[0]?.quantizedDisplayLoad?.unit).toBe("kg");
+
+    // Keep original hardware on slot 0 even in Hotel Gym
+    const keptOriginal = buildOfflineWorkoutFallback({
+      existingExtract: initial.extract,
+      gym: hotelKg,
+      skipGymAdaptationSlots: [0]
+    });
+    expect(keptOriginal.plan.slots[0]?.finalDisplayName).toBe("BB DL → H.Clean → OHP");
+    expect(keptOriginal.plan.slots[0]?.gymSwapApplied).toBeNull();
+    expect(keptOriginal.plan.slots[1]?.finalDisplayName).toBe("Goblet Squat (Dumbbell)");
+
+    // Mobile offline recompile parity
+    const mobileInitial = mobileCuj.buildMobileOfflineFallback({
+      sampleId: "sample-yt-bb-complex",
+      gym: commercialLb
+    });
+    const mobileRecompiled = mobileCuj.buildMobileOfflineFallback({
+      existingExtract: mobileInitial.extract,
+      gym: hotelKg,
+      skipGymAdaptationSlots: [0]
+    });
+    expect(mobileRecompiled.plan.slots[0]?.finalDisplayName).toBe("BB DL → H.Clean → OHP");
+    expect(mobileRecompiled.plan.slots[1]?.finalDisplayName).toBe("Goblet Squat (Dumbbell)");
+  });
 });

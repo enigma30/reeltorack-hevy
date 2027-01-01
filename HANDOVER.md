@@ -6,12 +6,12 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2027-01-01T01:45:00-08:00`
-- **Active Phase:** **Production Live v1.3 (`T-000`..`T-057`: State Honesty, Post-Save Lock & Copy Guard, 1-Tap First-Import Gym Presets + Expandable Adaptation Summary, Accurate 4-Step Setup Checklist, Cap-Aware Pre-Flight Save Summary, Actionable Error Recovery & Offline Sample/Plan Fallback)**
-- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00022`)
+- **Last Updated:** `2027-01-01T02:56:00-08:00`
+- **Active Phase:** **Production Live v1.3.1 (`T-000`..`T-058`: Full Onboarding & Core CUJ Hardening — Boot Guard, Offline Recompile, Non-Deadlocking Mobile Offline Recovery, Platform-Accurate iOS vs Android Step 4 Checklist, 4-Routine Cap `Replace` Shortcut & Per-Slot `Keep original` Override)**
+- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00023-plh`)
 - **EAS Project:** `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`)
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
-- **Next Atomic Action:** Upload signed `.aab` (`versionCode: 11`, `dist-android/reeltorack-hevy-1.0.0-vc11.aab`) to Google Play Internal Testing and collect tester feedback.
+- **Next Atomic Action:** Upload signed `.aab` (`versionCode: 12`, `dist-android/reeltorack-hevy-1.0.0-vc12.aab`) to Google Play Internal Testing and collect tester feedback.
 
 ---
 
@@ -54,6 +54,13 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2027-01-01 02:56 PST` — Session #21 (v1.3.1 Post-Audit CUJ Hardening: Boot Guard, Offline Recompile, Platform-Honest Step 4 & Per-Slot `Keep original`)
+- Audited every Onboarding (`O-01`..`O-05`), Core (`C-01`..`C-08`), and Edge-Case CUJ across Web/PWA (`apps/web`), Native iOS/Android (`mobile-expo`), and API routes, and resolved 6 subtle post-v1.3 lifecycle corners (`T-058`, `versionCode: 12`):
+  1. **Web Boot `useEffect` Mount Guard:** Added `hasBootedRef` in `apps/web/src/components/ReelToRackStudio.tsx` so mount boot runs strictly once and never re-triggers `refreshSession()` / storage hydration when `gymConfirmedAt`, `shareIntentSeen`, `keyMode`, or `isOnline` updates mid-session.
+  2. **Mobile Offline Recovery & Non-Deadlocking CTAs:** Added an inline `Retry` button on the mobile offline banner (`refreshSession()`) and removed hard `disabled={!isOnline}` locks on `Import` and `Save to Hevy` so tapping immediately re-attempts live connectivity instead of latching offline after a transient failure.
+  3. **Platform-Honest Step 4 (`Android Share Sheet` vs `iOS Import From YouTube & IG`):** Updated `resolveSetupChecklist` (`isNativeShareTargetApp`) so Android marks Step 4 `✓ Share From YouTube & IG` out of the box (matching registered OS `SEND`/`VIEW` intent filters), while iOS accurately titles Step 4 `Import From YouTube & IG` (`Paste` or `Video file` from Photos) and marks `✓` once used or reviewed.
+  4. **Deterministic Offline Recompile, Per-Slot `Keep original` & 4-Routine `Replace` Shortcut:** Extended `buildOfflineWorkoutFallback` / `buildMobileOfflineFallback` to recompile existing extracts offline (`<2ms`) across gym presets, `lb`↔`kg` switches, and set/rep/load edits; exposed per-slot `Keep original` ↔ `Adapt to gym` (`skipGymAdaptationSlots`) inside expanded exercise drawers; and surfaced the 4-routine Free-cap `Replace` shortcut immediately in `Save to Hevy` (`61/61` Vitest tests, `20/20` `expo-doctor`, Cloud Run `reeltorack-hevy-00023-plh`).
 
 ### `2027-01-01 01:45 PST` — Session #20 (v1.3 State Honesty, First-Run Gym Presets, Adaptation Summary, Accurate Setup Ticks & Cap-Aware Save Safety)
 - Completed all 15 v1.3 UX & CUJ tasks (`T-043`..`T-057`) across `@reeltorack/shared`, Web/PWA (`apps/web`), and Native iOS/Android (`mobile-expo`, `versionCode: 11`):

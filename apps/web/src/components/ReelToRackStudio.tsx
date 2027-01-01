@@ -83,6 +83,7 @@ interface PersistedDraftWorkout {
   workoutTitle: string;
   titleTouched: boolean;
   slotOverrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">;
+  skipAdaptSlots?: number[];
   customExTitles: Record<number, string>;
   updatedAtMs?: number;
   savedAtIso?: string | null;
@@ -502,6 +503,7 @@ export function ReelToRackStudio() {
   const [workoutTitle, setWorkoutTitle] = useState("");
   const [titleTouched, setTitleTouched] = useState(false);
   const [slotOverrides, setSlotOverrides] = useState<Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">>({});
+  const [skipAdaptSlots, setSkipAdaptSlots] = useState<number[]>([]);
   const [customExTitles, setCustomExTitles] = useState<Record<number, string>>({});
   const [expandedSlotIdx, setExpandedSlotIdx] = useState<number | null>(null);
   const [editingSlotIdx, setEditingSlotIdx] = useState<number | null>(null);
@@ -562,6 +564,7 @@ export function ReelToRackStudio() {
     timeoutId: ReturnType<typeof setTimeout>;
   } | null>(null);
   const lastRetryActionRef = useRef<(() => void) | null>(null);
+  const hasBootedRef = useRef(false);
 
   // Toast
   const [toast, setToast] = useState<{
@@ -720,6 +723,7 @@ export function ReelToRackStudio() {
         workoutTitle,
         titleTouched,
         slotOverrides,
+        skipAdaptSlots,
         customExTitles,
         updatedAtMs: Date.now(),
         savedAtIso: null
@@ -732,6 +736,7 @@ export function ReelToRackStudio() {
     workoutTitle,
     titleTouched,
     slotOverrides,
+    skipAdaptSlots,
     customExTitles,
     savedReceipt,
     persistDraft
@@ -811,6 +816,7 @@ export function ReelToRackStudio() {
       setShowAdaptationDetails(false);
       setSocialRescue(null);
       setSlotOverrides({});
+      setSkipAdaptSlots([]);
       setCustomExTitles({});
       setExpandedSlotIdx(null);
       setEditingSlotIdx(null);
@@ -985,6 +991,8 @@ export function ReelToRackStudio() {
   }, []);
 
   useEffect(() => {
+    if (hasBootedRef.current) return;
+    hasBootedRef.current = true;
     const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
     const initialTheme: "light" | "dark" =
       savedTheme === "dark" || savedTheme === "light"
@@ -1050,6 +1058,7 @@ export function ReelToRackStudio() {
           );
           setTitleTouched(Boolean(parsedDraft.titleTouched));
           setSlotOverrides(parsedDraft.slotOverrides ?? {});
+          setSkipAdaptSlots(Array.isArray(parsedDraft.skipAdaptSlots) ? parsedDraft.skipAdaptSlots : []);
           setCustomExTitles(parsedDraft.customExTitles ?? {});
           restoredDraft = true;
         } else {
@@ -1275,10 +1284,29 @@ export function ReelToRackStudio() {
       targetGym: GymProfile,
       overrides: Record<number, "CUSTOM_MINT" | "NATIVE_FALLBACK">,
       titles: Record<number, string>,
+      skipSlots: number[] = skipAdaptSlots,
       keepEditedTitle = titleTouched,
       currentTitle = workoutTitle
     ) => {
       if (!targetExtract) return;
+      const applyOfflineRecompile = () => {
+        const offline = buildOfflineWorkoutFallback({
+          existingExtract: targetExtract,
+          gym: targetGym,
+          customRoutineTitle: keepEditedTitle ? currentTitle : undefined,
+          customExerciseTitles: titles,
+          skipGymAdaptationSlots: skipSlots
+        });
+        setExtract(offline.extract);
+        setPlan(offline.plan);
+        if (!keepEditedTitle) {
+          setWorkoutTitle(cleanArrows(offline.plan.hevyPostRoutinePayload.routine.title));
+        }
+      };
+      if (!isOnline) {
+        applyOfflineRecompile();
+        return;
+      }
       try {
         const res = await fetch("/api/routines/compile", {
           method: "POST",
@@ -1287,6 +1315,7 @@ export function ReelToRackStudio() {
             extract: targetExtract,
             gymProfile: targetGym,
             slotResolutionOverrides: overrides,
+            skipGymAdaptationSlots: skipSlots,
             useShortNames: true,
             customRoutineTitle: keepEditedTitle ? currentTitle : undefined,
             customExerciseTitles: titles
@@ -1299,12 +1328,14 @@ export function ReelToRackStudio() {
           if (!keepEditedTitle) {
             setWorkoutTitle(cleanArrows(data.plan.hevyPostRoutinePayload.routine.title));
           }
+        } else {
+          applyOfflineRecompile();
         }
       } catch {
-        // Keep current plan
+        applyOfflineRecompile();
       }
     },
-    [buildHeaders, titleTouched, workoutTitle]
+    [buildHeaders, isOnline, skipAdaptSlots, titleTouched, workoutTitle]
   );
 
   // Inline Workout Preview Mutators (Sets, Reps/Duration, Weight, Remove, Add)
@@ -1339,12 +1370,16 @@ export function ReelToRackStudio() {
       if (k < slotIdx) nextTitles[k] = val;
       else if (k > slotIdx) nextTitles[k - 1] = val;
     }
+    const nextSkip = skipAdaptSlots
+      .filter((k) => k !== slotIdx)
+      .map((k) => (k > slotIdx ? k - 1 : k));
     setSlotOverrides(nextOverrides);
+    setSkipAdaptSlots(nextSkip);
     setCustomExTitles(nextTitles);
     setExpandedSlotIdx(null);
     setEditingSlotIdx(null);
     const nextExtract: VideoWorkoutExtract = { ...extract, movements: nextMovements };
-    await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles);
+    await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles, nextSkip);
   };
 
   const handleAppendMovementLine = async () => {
@@ -1586,6 +1621,7 @@ export function ReelToRackStudio() {
           extract,
           gymProfile: activeGym,
           slotResolutionOverrides: slotOverrides,
+          skipGymAdaptationSlots: skipAdaptSlots,
           syncMode,
           targetRoutineId: syncMode === "create" ? null : targetRoutineId,
           useShortNames: true,
@@ -1619,6 +1655,7 @@ export function ReelToRackStudio() {
           workoutTitle: title,
           titleTouched,
           slotOverrides,
+          skipAdaptSlots,
           customExTitles,
           updatedAtMs: Date.now(),
           savedAtIso: null
@@ -3033,6 +3070,31 @@ export function ReelToRackStudio() {
                               </div>
                             ) : (
                               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                {(slot.gymSwapApplied || skipAdaptSlots.includes(slot.slotIndex)) && (
+                                  <button
+                                    type="button"
+                                    className="pill-chip"
+                                    onClick={() => {
+                                      const isSkipped = skipAdaptSlots.includes(slot.slotIndex);
+                                      const nextSkip = isSkipped
+                                        ? skipAdaptSlots.filter((i) => i !== slot.slotIndex)
+                                        : [...skipAdaptSlots, slot.slotIndex];
+                                      setSavedReceipt(null);
+                                      setSkipAdaptSlots(nextSkip);
+                                      void recompileForGym(
+                                        extract,
+                                        activeGym,
+                                        slotOverrides,
+                                        customExTitles,
+                                        nextSkip
+                                      );
+                                    }}
+                                  >
+                                    {skipAdaptSlots.includes(slot.slotIndex)
+                                      ? "Adapt to gym"
+                                      : "Keep original"}
+                                  </button>
+                                )}
                                 {slot.resolution === "CUSTOM_MINT" && (
                                   <button
                                     type="button"
@@ -3945,6 +4007,29 @@ export function ReelToRackStudio() {
                     value={newFolderTitle}
                     onChange={(e) => setNewFolderTitle(e.target.value)}
                   />
+                )}
+                {!showReplaceOption && routines.length >= 4 && (
+                  <button
+                    type="button"
+                    style={{
+                      border: 0,
+                      background: "transparent",
+                      color: "var(--text-muted)",
+                      fontSize: 12,
+                      textAlign: "left",
+                      cursor: "pointer",
+                      paddingTop: 2,
+                      textDecoration: "underline"
+                    }}
+                    onClick={() => {
+                      const firstEditable = routines.find((r) => !isProtectedRoutine(r));
+                      setShowReplaceOption(true);
+                      setSyncMode("replace");
+                      setTargetRoutineId(firstEditable?.id ?? routines[0]?.id ?? null);
+                    }}
+                  >
+                    At 4-routine free limit? Replace an existing routine
+                  </button>
                 )}
               </div>
             ) : (

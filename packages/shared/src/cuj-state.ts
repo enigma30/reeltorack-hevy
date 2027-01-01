@@ -234,6 +234,7 @@ export interface SetupChecklistInput {
   serverGeminiConfigured?: boolean;
   freePoolCooldown?: boolean;
   isNativeApp?: boolean;
+  isNativeShareTargetApp?: boolean;
   isStandalonePwa?: boolean;
   hasReceivedShareIntent?: boolean;
 }
@@ -257,8 +258,12 @@ export function resolveSetupChecklist(input: SetupChecklistInput): SetupChecklis
       : input.keyMode === "free_pool"
         ? input.serverGeminiConfigured !== false && !input.freePoolCooldown
         : false;
+  const nativeShareReady =
+    input.isNativeShareTargetApp !== undefined
+      ? Boolean(input.isNativeShareTargetApp)
+      : Boolean(input.isNativeApp);
   const step4ShareReady = Boolean(
-    input.isNativeApp || input.isStandalonePwa || input.hasReceivedShareIntent
+    nativeShareReady || input.isStandalonePwa || input.hasReceivedShareIntent
   );
   const completedCount = [
     step1Connected,
@@ -761,11 +766,16 @@ const OFFLINE_SAMPLE_BLUEPRINTS: Readonly<
 
 export function buildOfflineWorkoutFallback(params: {
   sampleId?: string;
+  existingExtract?: VideoWorkoutExtract | null;
   focus?: "push" | "pull" | "lower" | "upper" | "full_body" | "conditioning";
   durationMinutes?: 30 | 45 | 60;
   gym: GymProfile;
+  customRoutineTitle?: string | null;
+  customExerciseTitles?: Record<number, string>;
+  skipGymAdaptationSlots?: readonly number[];
 }): { extract: VideoWorkoutExtract; plan: CompiledRoutinePlan; aiSource: AiSource } {
   const { gym } = params;
+  const skipSet = new Set<number>(params.skipGymAdaptationSlots ?? []);
   const hasBarbell = gym.specificHardware.barbell_olympic && gym.availableCategories.includes("barbell");
   const hasEzBar = gym.specificHardware.ez_curl_bar && gym.availableCategories.includes("barbell");
   const hasCables = gym.specificHardware.dual_adjustable_cable;
@@ -773,9 +783,11 @@ export function buildOfflineWorkoutFallback(params: {
   const hasKb = gym.availableCategories.includes("kettlebell");
 
   const sample = params.sampleId ? OFFLINE_SAMPLE_BLUEPRINTS[params.sampleId] : undefined;
-  const rawMovements: ExtractedMovement[] = sample
-    ? sample.movements
-    : [
+  const rawMovements: ExtractedMovement[] = params.existingExtract?.movements?.length
+    ? params.existingExtract.movements
+    : sample
+      ? sample.movements
+      : [
         {
           orderIndex: 0,
           rawName:
@@ -841,27 +853,36 @@ export function buildOfflineWorkoutFallback(params: {
         }
       ];
 
-  const extract: VideoWorkoutExtract = {
-    sourcePlatform: sample ? "youtube" : "demo",
-    sourceUrl: sample?.sourceUrl ?? null,
-    videoTitle: sample?.videoTitle ?? `${gym.name} Offline Plan`,
-    creatorHandle: null,
-    durationSec: 120,
-    processingModeUsed: "demo_cached",
-    routineTitle: sample?.title ?? `${(params.focus ?? "upper").replace("_", " ").toUpperCase()} (${params.durationMinutes ?? 45}m)`,
-    routineSummary: "Offline cached workout preview.",
-    estimatedMinutes: params.durationMinutes ?? 45,
-    movements: rawMovements
-  };
+  const extract: VideoWorkoutExtract = params.existingExtract
+    ? {
+        ...params.existingExtract,
+        movements: rawMovements
+      }
+    : {
+        sourcePlatform: sample ? "youtube" : "demo",
+        sourceUrl: sample?.sourceUrl ?? null,
+        videoTitle: sample?.videoTitle ?? `${gym.name} Offline Plan`,
+        creatorHandle: null,
+        durationSec: 120,
+        processingModeUsed: "demo_cached",
+        routineTitle:
+          sample?.title ??
+          `${(params.focus ?? "upper").replace("_", " ").toUpperCase()} (${params.durationMinutes ?? 45}m)`,
+        routineSummary: "Offline cached workout preview.",
+        estimatedMinutes: params.durationMinutes ?? 45,
+        movements: rawMovements
+      };
+  const resolvedRoutineTitle = params.customRoutineTitle?.trim() || extract.routineTitle;
 
   let newCustomCount = 0;
   const customPayloads: CompiledRoutinePlan["hevyCustomExercisePayloads"] = [];
   const slots: CompiledExerciseSlot[] = rawMovements.map((m, idx) => {
-    let finalName = m.rawName;
+    let finalName = params.customExerciseTitles?.[idx]?.trim() || m.rawName;
     let swap: CompiledExerciseSlot["gymSwapApplied"] = null;
     let useDb = m.requiredEquipmentCategory === "dumbbell";
+    const skipAdapt = skipSet.has(idx);
 
-    if (m.specificHardwareTag === "barbell_olympic" && !hasBarbell) {
+    if (!skipAdapt && m.specificHardwareTag === "barbell_olympic" && !hasBarbell) {
       useDb = hasDb;
       finalName = m.isChainedComplex
         ? hasDb
@@ -879,7 +900,7 @@ export function buildOfflineWorkoutFallback(params: {
         reason: `Adapted for ${gym.name} (no Olympic barbell) → ${finalName}`,
         swappedMovementName: finalName
       };
-    } else if (m.specificHardwareTag === "ez_curl_bar" && !hasEzBar) {
+    } else if (!skipAdapt && m.specificHardwareTag === "ez_curl_bar" && !hasEzBar) {
       useDb = hasDb;
       finalName = hasDb ? "Overhead Triceps Extension (Dumbbell)" : "Diamond Push Up";
       swap = {
@@ -887,7 +908,7 @@ export function buildOfflineWorkoutFallback(params: {
         reason: `Adapted for ${gym.name} (no EZ-bar) → ${finalName}`,
         swappedMovementName: finalName
       };
-    } else if (m.specificHardwareTag === "dual_adjustable_cable" && !hasCables) {
+    } else if (!skipAdapt && m.specificHardwareTag === "dual_adjustable_cable" && !hasCables) {
       useDb = hasDb;
       finalName = hasDb ? "Overhead Triceps Extension (Dumbbell)" : "Bench Dip";
       swap = {
@@ -895,7 +916,7 @@ export function buildOfflineWorkoutFallback(params: {
         reason: `Adapted for ${gym.name} (no cable station) → ${finalName}`,
         swappedMovementName: finalName
       };
-    } else if (m.specificHardwareTag === "kettlebell" && !hasKb) {
+    } else if (!skipAdapt && m.specificHardwareTag === "kettlebell" && !hasKb) {
       useDb = hasDb;
       finalName = hasDb ? "Dumbbell Halo Orbit" : "Dead Bug";
       swap = {
@@ -903,6 +924,9 @@ export function buildOfflineWorkoutFallback(params: {
         reason: `Adapted for ${gym.name} (no kettlebell) → ${finalName}`,
         swappedMovementName: finalName
       };
+    }
+    if (params.customExerciseTitles?.[idx]?.trim()) {
+      finalName = params.customExerciseTitles[idx]!.trim();
     }
 
     const isCustom = m.isChainedComplex || /katana|orbit/i.test(finalName);
@@ -920,7 +944,13 @@ export function buildOfflineWorkoutFallback(params: {
       : null;
     if (customDraft) customPayloads.push(customDraft);
 
-    const qLoad = quantizeDisplayLoadForGym(m.prescribedLoad?.value ?? null, gym, useDb);
+    const prescribedLb =
+      m.prescribedLoad?.value != null
+        ? m.prescribedLoad.unit === "kg"
+          ? m.prescribedLoad.value * 2.20462262
+          : m.prescribedLoad.value
+        : null;
+    const qLoad = quantizeDisplayLoadForGym(prescribedLb, gym, useDb);
     const fmtTs =
       m.timestampStartSec != null
         ? `${String(Math.floor(m.timestampStartSec / 60)).padStart(2, "0")}:${String(
@@ -973,7 +1003,7 @@ export function buildOfflineWorkoutFallback(params: {
     hevyCustomExercisePayloads: customPayloads,
     hevyPostRoutinePayload: {
       routine: {
-        title: extract.routineTitle,
+        title: resolvedRoutineTitle,
         folder_id: null,
         notes: extract.routineSummary,
         exercises: slots.map((s, idx) => {

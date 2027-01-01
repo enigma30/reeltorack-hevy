@@ -155,6 +155,7 @@ export function resolveSetupChecklist(input: {
   serverGeminiConfigured?: boolean;
   freePoolCooldown?: boolean;
   isNativeApp?: boolean;
+  isNativeShareTargetApp?: boolean;
   isStandalonePwa?: boolean;
   hasReceivedShareIntent?: boolean;
 }): {
@@ -174,8 +175,12 @@ export function resolveSetupChecklist(input: {
       : input.keyMode === "free_pool"
         ? input.serverGeminiConfigured !== false && !input.freePoolCooldown
         : false;
+  const nativeShareReady =
+    input.isNativeShareTargetApp !== undefined
+      ? Boolean(input.isNativeShareTargetApp)
+      : Boolean(input.isNativeApp);
   const step4ShareReady = Boolean(
-    input.isNativeApp || input.isStandalonePwa || input.hasReceivedShareIntent
+    nativeShareReady || input.isStandalonePwa || input.hasReceivedShareIntent
   );
   const completedCount = [
     step1Connected,
@@ -392,6 +397,26 @@ export function inferDefaultUnitSystemFromLocale(locale?: string | null): "lb" |
 
 export function buildMobileOfflineFallback(params: {
   sampleId?: string;
+  existingExtract?: {
+    routineTitle: string;
+    movements: Array<{
+      orderIndex: number;
+      rawName: string;
+      workingSets: number;
+      repRange: { start: number; end: number } | null;
+      durationSeconds: number | null;
+      exerciseType?: string;
+      requiredEquipmentCategory?: string;
+      specificHardwareTag?: string;
+      primaryMuscle?: string;
+      secondaryMuscles?: string[];
+      prescribedLoad?: { value: number; unit: "lb" | "kg" } | null;
+      isChainedComplex?: boolean;
+      timestampStartSec?: number | null;
+      [key: string]: unknown;
+    }>;
+    [key: string]: unknown;
+  } | null;
   focus?: string;
   durationMinutes?: number;
   gym: {
@@ -402,8 +427,12 @@ export function buildMobileOfflineFallback(params: {
     specificHardware: Record<string, boolean>;
     increments: { dumbbellMax: number; dumbbellStep: number };
   };
+  customRoutineTitle?: string | null;
+  customExerciseTitles?: Record<number, string>;
+  skipGymAdaptationSlots?: readonly number[];
 }) {
   const { gym } = params;
+  const skipSet = new Set<number>(params.skipGymAdaptationSlots ?? []);
   const hasBarbell = Boolean(gym.specificHardware.barbell_olympic) && gym.availableCategories.includes("barbell");
   const hasEzBar = Boolean(gym.specificHardware.ez_curl_bar) && gym.availableCategories.includes("barbell");
   const hasCables = Boolean(gym.specificHardware.dual_adjustable_cable);
@@ -438,9 +467,50 @@ export function buildMobileOfflineFallback(params: {
   };
 
   const chosen = params.sampleId ? samples[params.sampleId] : undefined;
-  const moveDefs = chosen
-    ? chosen.moves
-    : [
+  const moveDefs = params.existingExtract?.movements?.length
+    ? params.existingExtract.movements.map((m) => {
+        const rawTag = typeof m.specificHardwareTag === "string" ? m.specificHardwareTag : "";
+        const cat = m.requiredEquipmentCategory ?? "dumbbell";
+        const inferredTag =
+          rawTag ||
+          (cat === "barbell"
+            ? /ez|skull/i.test(m.rawName)
+              ? "ez_curl_bar"
+              : "barbell_olympic"
+            : cat === "kettlebell"
+              ? "kettlebell"
+              : cat === "machine"
+                ? "dual_adjustable_cable"
+                : cat === "none"
+                  ? "bodyweight"
+                  : "dumbbell");
+        const lbVal =
+          m.prescribedLoad?.value != null
+            ? m.prescribedLoad.unit === "kg"
+              ? m.prescribedLoad.value * 2.20462262
+              : m.prescribedLoad.value
+            : null;
+        return {
+          rawName: m.rawName,
+          tag: inferredTag,
+          cat,
+          muscle: m.primaryMuscle ?? "full_body",
+          sets: m.workingSets,
+          reps: m.repRange ? ([m.repRange.start, m.repRange.end] as [number, number]) : null,
+          dur: m.durationSeconds ?? null,
+          lb: lbVal,
+          ts:
+            typeof m.timestampStartSec === "number"
+              ? `${String(Math.floor(m.timestampStartSec / 60)).padStart(2, "0")}:${String(
+                  m.timestampStartSec % 60
+                ).padStart(2, "0")}`
+              : null,
+          complex: Boolean(m.isChainedComplex || /→|->/.test(m.rawName))
+        };
+      })
+    : chosen
+      ? chosen.moves
+      : [
         {
           rawName: hasDb ? "Incline Bench Press (Dumbbell)" : "Push Up",
           tag: hasDb ? "dumbbell" : "bodyweight",
@@ -467,11 +537,12 @@ export function buildMobileOfflineFallback(params: {
 
   let newCustomMintCount = 0;
   const slots = moveDefs.map((m, idx) => {
-    let finalName = m.rawName;
+    let finalName = params.customExerciseTitles?.[idx]?.trim() || m.rawName;
     let swap: { reason: string } | null = null;
     let useDb = m.cat === "dumbbell";
+    const skipAdapt = skipSet.has(idx);
 
-    if (m.tag === "barbell_olympic" && !hasBarbell) {
+    if (!skipAdapt && m.tag === "barbell_olympic" && !hasBarbell) {
       useDb = hasDb;
       finalName = m.complex
         ? hasDb
@@ -485,18 +556,21 @@ export function buildMobileOfflineFallback(params: {
             ? "Chest Supported Row (Dumbbell)"
             : "Inverted Bodyweight Row";
       swap = { reason: `Adapted for ${gym.name} (no barbell) → ${finalName}` };
-    } else if (m.tag === "ez_curl_bar" && !hasEzBar) {
+    } else if (!skipAdapt && m.tag === "ez_curl_bar" && !hasEzBar) {
       useDb = hasDb;
       finalName = hasDb ? "Overhead Triceps Extension (Dumbbell)" : "Diamond Push Up";
       swap = { reason: `Adapted for ${gym.name} (no EZ-bar) → ${finalName}` };
-    } else if (m.tag === "dual_adjustable_cable" && !hasCables) {
+    } else if (!skipAdapt && m.tag === "dual_adjustable_cable" && !hasCables) {
       useDb = hasDb;
       finalName = hasDb ? "Overhead Triceps Extension (Dumbbell)" : "Bench Dip";
       swap = { reason: `Adapted for ${gym.name} (no cable station) → ${finalName}` };
-    } else if (m.tag === "kettlebell" && !hasKb) {
+    } else if (!skipAdapt && m.tag === "kettlebell" && !hasKb) {
       useDb = hasDb;
       finalName = hasDb ? "Dumbbell Halo Orbit" : "Dead Bug";
       swap = { reason: `Adapted for ${gym.name} (no kettlebell) → ${finalName}` };
+    }
+    if (params.customExerciseTitles?.[idx]?.trim()) {
+      finalName = params.customExerciseTitles[idx]!.trim();
     }
 
     const isCustom = Boolean(m.complex || /katana|orbit/i.test(finalName));
@@ -564,25 +638,35 @@ export function buildMobileOfflineFallback(params: {
   });
 
   const routineTitle =
-    chosen?.title ?? `${(params.focus ?? "Upper").toUpperCase()} (${params.durationMinutes ?? 45}m)`;
+    params.customRoutineTitle?.trim() ||
+    params.existingExtract?.routineTitle ||
+    chosen?.title ||
+    `${(params.focus ?? "Upper").toUpperCase()} (${params.durationMinutes ?? 45}m)`;
 
   return {
     aiSource: (chosen ? "sample_cache" : "parsed_text") as "sample_cache" | "parsed_text",
-    extract: {
-      routineTitle,
-      movements: moveDefs.map((m, idx) => ({
-        orderIndex: idx,
-        rawName: m.rawName,
-        workingSets: m.sets,
-        repRange: m.reps ? { start: m.reps[0], end: m.reps[1] } : null,
-        durationSeconds: m.dur,
-        exerciseType: m.dur ? "duration" : "weight_reps",
-        requiredEquipmentCategory: m.cat,
-        primaryMuscle: m.muscle,
-        secondaryMuscles: [],
-        prescribedLoad: m.lb ? { value: m.lb, unit: "lb" as const } : null
-      }))
-    },
+    extract: params.existingExtract
+      ? {
+          ...params.existingExtract,
+          routineTitle
+        }
+      : {
+          routineTitle,
+          movements: moveDefs.map((m, idx) => ({
+            orderIndex: idx,
+            rawName: m.rawName,
+            workingSets: m.sets,
+            repRange: m.reps ? { start: m.reps[0], end: m.reps[1] } : null,
+            durationSeconds: m.dur,
+            exerciseType: m.dur ? "duration" : "weight_reps",
+            requiredEquipmentCategory: m.cat,
+            specificHardwareTag: m.tag,
+            primaryMuscle: m.muscle,
+            secondaryMuscles: [],
+            isChainedComplex: Boolean(m.complex),
+            prescribedLoad: m.lb ? { value: m.lb, unit: "lb" as const } : null
+          }))
+        },
     plan: {
       gymProfileId: gym.id,
       gymProfileName: gym.name,
