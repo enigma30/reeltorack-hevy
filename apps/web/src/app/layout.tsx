@@ -3,8 +3,8 @@ import { BRAND } from "@reeltorack/shared";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: `${BRAND.name} for Hevy — Video & Reel to Gym-Adapted Hevy Routine`,
-  description: BRAND.tagline,
+  title: `${BRAND.name} for Hevy — Videos & Gym Swaps for Hevy`,
+  description: "Import YouTube & Reel workouts into Hevy—auto-adapted to your gym's equipment.",
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [

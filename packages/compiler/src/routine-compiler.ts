@@ -18,6 +18,37 @@ import { matchMovementToCatalog } from "./matcher.js";
 const LB_TO_KG = 0.45359237;
 const KG_TO_LB = 2.20462262;
 
+export function extractYoutubeIdFromUrl(url: string | null | undefined): string | null {
+  if (!url || !url.trim()) return null;
+  try {
+    const parsed = new URL(url.trim());
+    const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+    let candidate: string | null = null;
+    if (host === "youtu.be") {
+      candidate = parsed.pathname.split("/").filter(Boolean)[0] ?? null;
+    } else if (host.endsWith("youtube.com")) {
+      if (parsed.pathname.startsWith("/shorts/") || parsed.pathname.startsWith("/embed/")) {
+        candidate = parsed.pathname.split("/").filter(Boolean)[1] ?? null;
+      } else {
+        candidate = parsed.searchParams.get("v");
+      }
+    }
+    return candidate && /^[A-Za-z0-9_-]{11}$/.test(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildYoutubeTimestampDeepLink(
+  sourceUrl: string | null | undefined,
+  seconds: number | null | undefined
+): string | null {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
+  const videoId = extractYoutubeIdFromUrl(sourceUrl);
+  if (!videoId) return null;
+  return `https://youtu.be/${videoId}?t=${Math.floor(seconds)}`;
+}
+
 export function formatVideoTimestamp(seconds: number | null | undefined): string | null {
   if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
   const total = Math.floor(seconds);
@@ -285,8 +316,12 @@ export function compileWorkoutToHevyPlan(
     );
 
     const noteParts: string[] = [];
+    const ytDeepLink = buildYoutubeTimestampDeepLink(
+      extract.sourceUrl,
+      rawMovement.timestampStartSec
+    );
     if (formattedTimestamp) {
-      noteParts.push(`🎥 ${formattedTimestamp}`);
+      noteParts.push(ytDeepLink ? `🎥 ${formattedTimestamp} (${ytDeepLink})` : `🎥 ${formattedTimestamp}`);
     }
     if (resolution === "NATIVE_FALLBACK") {
       noteParts.push(`[Custom Variant: ${adaptedMovement.rawName}]`);

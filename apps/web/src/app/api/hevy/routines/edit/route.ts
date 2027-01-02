@@ -9,21 +9,38 @@ import {
 } from "@/lib/server-env";
 
 /**
- * Removes an exercise from an existing non-protected Hevy routine via PUT /v1/routines/{routineId},
- * saving an immutable 1-Tap Undo backup snapshot first. Strictly protects "All" and >=25-exercise libraries.
+ * Edits an existing non-protected Hevy routine in-place via PUT /v1/routines/{routineId}:
+ * - `removeExerciseIndex`: removes a single exercise (must leave >= 1 exercise)
+ * - `moveFromIndex` + `moveToIndex`: reorders an exercise (`↑` / `↓`)
+ * Saves an immutable 1-Tap Undo backup snapshot first. Strictly protects "All" and >=25-exercise libraries.
  */
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       routineId?: string;
       removeExerciseIndex?: number;
+      moveFromIndex?: number;
+      moveToIndex?: number;
     };
     const routineId = body.routineId?.trim();
     const removeIdx = body.removeExerciseIndex;
+    const moveFrom = body.moveFromIndex;
+    const moveTo = body.moveToIndex;
 
-    if (!routineId || typeof removeIdx !== "number" || !Number.isInteger(removeIdx) || removeIdx < 0) {
+    const isRemove =
+      typeof removeIdx === "number" && Number.isInteger(removeIdx) && removeIdx >= 0;
+    const isReorder =
+      typeof moveFrom === "number" &&
+      Number.isInteger(moveFrom) &&
+      moveFrom >= 0 &&
+      typeof moveTo === "number" &&
+      Number.isInteger(moveTo) &&
+      moveTo >= 0 &&
+      moveFrom !== moveTo;
+
+    if (!routineId || (!isRemove && !isReorder)) {
       return NextResponse.json(
-        { error: "Valid routineId and removeExerciseIndex are required." },
+        { error: "Valid routineId and removeExerciseIndex or moveFromIndex/moveToIndex are required." },
         { status: 400 }
       );
     }
@@ -61,34 +78,57 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (existing.exercises.length <= 1) {
-      return NextResponse.json(
-        { error: "Hevy routines must keep at least 1 exercise." },
-        { status: 400 }
-      );
-    }
-
-    if (removeIdx >= existing.exercises.length) {
-      return NextResponse.json(
-        { error: "Exercise index out of range." },
-        { status: 400 }
-      );
-    }
-
-    const removedTitle =
-      existing.exercises[removeIdx]?.title ||
-      existing.exercises[removeIdx]?.exercise_template_id ||
-      "exercise";
     const previousPutBody = convertFetchedRoutineToPutBody(existing);
-    const nextExercises = previousPutBody.exercises.filter((_, idx) => idx !== removeIdx);
     const nowIso = new Date().toISOString();
+    let nextExercises = [...previousPutBody.exercises];
+    let summaryText: string;
+    let messageText: string;
+
+    if (isRemove) {
+      if (existing.exercises.length <= 1) {
+        return NextResponse.json(
+          { error: "Hevy routines must keep at least 1 exercise." },
+          { status: 400 }
+        );
+      }
+      if (removeIdx! >= existing.exercises.length) {
+        return NextResponse.json(
+          { error: "Exercise index out of range." },
+          { status: 400 }
+        );
+      }
+      const removedTitle =
+        existing.exercises[removeIdx!]?.title ||
+        existing.exercises[removeIdx!]?.exercise_template_id ||
+        "exercise";
+      nextExercises = previousPutBody.exercises.filter((_, idx) => idx !== removeIdx);
+      summaryText = `Removed "${removedTitle}" from "${existing.title}"`;
+      messageText = `Removed "${removedTitle}" from "${existing.title}"`;
+    } else {
+      if (moveFrom! >= existing.exercises.length || moveTo! >= existing.exercises.length) {
+        return NextResponse.json(
+          { error: "Exercise reorder index out of range." },
+          { status: 400 }
+        );
+      }
+      const movedTitle =
+        existing.exercises[moveFrom!]?.title ||
+        existing.exercises[moveFrom!]?.exercise_template_id ||
+        "exercise";
+      const [item] = nextExercises.splice(moveFrom!, 1);
+      if (item) {
+        nextExercises.splice(moveTo!, 0, item);
+      }
+      summaryText = `Reordered "${movedTitle}" in "${existing.title}"`;
+      messageText = `Moved "${movedTitle}" to #${moveTo! + 1} in "${existing.title}"`;
+    }
 
     const backupSnapshot: RoutineSnapshotRecord = {
       snapshotId: `snap-${randomUUID().slice(0, 8)}`,
       hevyRoutineId: routineId,
       hevyUserId: resolved.hevyUserId,
       reason: "gym_swap",
-      summary: `Removed "${removedTitle}" from "${existing.title}"`,
+      summary: summaryText,
       previousRoutineBody: previousPutBody,
       createdAtIso: nowIso
     };
@@ -106,7 +146,7 @@ export async function POST(req: NextRequest) {
       routineId: updated.id,
       routineTitle: updated.title,
       backupSnapshot,
-      message: `Removed "${removedTitle}" from "${updated.title}"`
+      message: messageText
     });
   } catch (err) {
     if (err instanceof HevyApiError && (err.status === 401 || err.status === 403)) {

@@ -27,6 +27,7 @@ import {
   applyDisableHardwareToGym,
   buildMobileOfflineFallback,
   buildSavePreflightSummary,
+  extractYoutubeVideoId,
   formatGymStationsChip,
   formatPlainAiSourceLabel,
   getImportStageLabel,
@@ -42,7 +43,9 @@ import {
   resolveSetupChecklist,
   scalePrescribedLoadForAlternative,
   shouldRestorePersistedDraft,
-  summarizeGymAdaptations
+  summarizeGymAdaptations,
+  swapSlotIndexList,
+  swapSlotIndexRecord
 } from "./cujState";
 
 WebBrowser.maybeCompleteAuthSession();
@@ -1304,7 +1307,12 @@ function MainScreen() {
         const status = parsed.searchParams.get("hevy");
         const vault = parsed.searchParams.get("vault");
         const username = parsed.searchParams.get("username");
-        const sharedUrl = parsed.searchParams.get("sharedUrl");
+        const vParam = parsed.searchParams.get("v")?.trim() ?? "";
+        const sharedUrl =
+          parsed.searchParams.get("sharedUrl") ||
+          (/^[A-Za-z0-9_-]{11}$/.test(vParam)
+            ? `https://www.youtube.com/watch?v=${vParam}`
+            : null);
         const sharedVideoUri = parsed.searchParams.get("videoUri");
         if (status === "connected" && vault) {
           setVaultToken(vault);
@@ -1634,6 +1642,29 @@ function MainScreen() {
     setSkipAdaptSlots(nextSkip);
     setCustomExTitles(nextTitles);
     setExpandedSlotIdx(null);
+    setSwapOpenSlotIdx(null);
+    setEditingSlotIdx(null);
+    const nextExtract: VideoExtract = { ...extract, movements: nextMovements };
+    await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles, nextSkip);
+  };
+
+  const handleMoveSlot = async (slotIdx: number, direction: -1 | 1) => {
+    if (!extract) return;
+    const targetIdx = slotIdx + direction;
+    if (targetIdx < 0 || targetIdx >= extract.movements.length) return;
+    setSavedReceipt(null);
+    const nextMovements = [...extract.movements];
+    const a = nextMovements[slotIdx]!;
+    const b = nextMovements[targetIdx]!;
+    nextMovements[slotIdx] = { ...b, orderIndex: slotIdx };
+    nextMovements[targetIdx] = { ...a, orderIndex: targetIdx };
+    const nextOverrides = swapSlotIndexRecord(slotOverrides, slotIdx, targetIdx);
+    const nextTitles = swapSlotIndexRecord(customExTitles, slotIdx, targetIdx);
+    const nextSkip = swapSlotIndexList(skipAdaptSlots, slotIdx, targetIdx);
+    setSlotOverrides(nextOverrides);
+    setCustomExTitles(nextTitles);
+    setSkipAdaptSlots(nextSkip);
+    setExpandedSlotIdx(targetIdx);
     setSwapOpenSlotIdx(null);
     setEditingSlotIdx(null);
     const nextExtract: VideoExtract = { ...extract, movements: nextMovements };
@@ -2122,6 +2153,82 @@ function MainScreen() {
         status: 503,
         rawMessage: "Connection error updating routine.",
         retryFn: () => void handleRemoveRoutineExercise(routineId, exerciseIdx)
+      });
+    } finally {
+      setBusyText(null);
+    }
+  };
+
+  const handleReorderRoutineExercise = async (
+    routineId: string,
+    fromIdx: number,
+    toIdx: number
+  ) => {
+    setToast(null);
+    setBusyText("Reordering routine...");
+    try {
+      const res = await requestWithTimeout(`${API_BASE}/api/hevy/routines/edit`, {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify({ routineId, moveFromIndex: fromIdx, moveToIndex: toIdx })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showMappedError({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Could not reorder routine."
+        });
+        return;
+      }
+      await refreshSession();
+      setToast({
+        kind: "ok",
+        text: data.message ?? "Reordered routine in Hevy",
+        undoSnapshot: data.backupSnapshot
+      });
+    } catch {
+      if (abortReasonRef.current === "user") return;
+      showMappedError({
+        status: 503,
+        rawMessage: "Connection error reordering routine.",
+        retryFn: () => void handleReorderRoutineExercise(routineId, fromIdx, toIdx)
+      });
+    } finally {
+      setBusyText(null);
+    }
+  };
+
+  const handleAdaptExistingRoutine = async (routineId: string) => {
+    setToast(null);
+    setBusyText(`Adapting routine for ${activeGym.name}...`);
+    try {
+      const res = await requestWithTimeout(`${API_BASE}/api/hevy/routines/adapt`, {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify({ routineId, gymProfile: activeGym })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.extract || !data.plan) {
+        showMappedError({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Could not adapt routine."
+        });
+        return;
+      }
+      setActiveTab("import");
+      applyWorkout(data.extract, data.plan, data.aiSource ?? "parsed_text");
+      setToast({
+        kind: "ok",
+        text: `Adapted for ${activeGym.name} — review swaps & Save to Hevy.`
+      });
+    } catch {
+      if (abortReasonRef.current === "user") return;
+      showMappedError({
+        status: 503,
+        rawMessage: "Connection error adapting routine.",
+        retryFn: () => void handleAdaptExistingRoutine(routineId)
       });
     } finally {
       setBusyText(null);
@@ -3235,6 +3342,31 @@ function MainScreen() {
                     </Text>
                   </Pressable>
 
+                  {extractYoutubeVideoId(
+                    typeof extract.sourceUrl === "string" ? extract.sourceUrl : null
+                  ) && (
+                    <Pressable
+                      testID="share-preview-link-btn"
+                      onPress={async () => {
+                        const vid = extractYoutubeVideoId(
+                          typeof extract.sourceUrl === "string" ? extract.sourceUrl : null
+                        );
+                        if (!vid) return;
+                        await Clipboard.setStringAsync(`${API_BASE}/?v=${vid}`);
+                        setToast({
+                          kind: "ok",
+                          text: "Copied shareable workout preview link"
+                        });
+                      }}
+                      style={[
+                        styles.pillChip,
+                        { height: 32, paddingHorizontal: 9, backgroundColor: colors.tile, borderColor: colors.border }
+                      ]}
+                    >
+                      <Text style={[styles.pillText, { color: colors.ink }]}>Share</Text>
+                    </Pressable>
+                  )}
+
                   <Pressable
                     testID="clear-workout-btn"
                     onPress={() => {
@@ -3874,15 +4006,45 @@ function MainScreen() {
                                 </Pressable>
                               )}
                               {plan.slots.length > 1 && (
-                                <Pressable
-                                  onPress={() => void handleRemoveSlot(slot.slotIndex)}
-                                  style={[
-                                    styles.pillChip,
-                                    { backgroundColor: colors.card, borderColor: colors.errBorder }
-                                  ]}
-                                >
-                                  <Text style={[styles.pillText, { color: colors.err }]}>Remove</Text>
-                                </Pressable>
+                                <>
+                                  {slot.slotIndex > 0 && (
+                                    <Pressable
+                                      onPress={() => void handleMoveSlot(slot.slotIndex, -1)}
+                                      style={[
+                                        styles.pillChip,
+                                        { backgroundColor: colors.card, borderColor: colors.border }
+                                      ]}
+                                    >
+                                      <Text style={[styles.pillText, { color: colors.ink }]}>
+                                        ↑ Up
+                                      </Text>
+                                    </Pressable>
+                                  )}
+                                  {slot.slotIndex < plan.slots.length - 1 && (
+                                    <Pressable
+                                      onPress={() => void handleMoveSlot(slot.slotIndex, 1)}
+                                      style={[
+                                        styles.pillChip,
+                                        { backgroundColor: colors.card, borderColor: colors.border }
+                                      ]}
+                                    >
+                                      <Text style={[styles.pillText, { color: colors.ink }]}>
+                                        ↓ Down
+                                      </Text>
+                                    </Pressable>
+                                  )}
+                                  <Pressable
+                                    onPress={() => void handleRemoveSlot(slot.slotIndex)}
+                                    style={[
+                                      styles.pillChip,
+                                      { backgroundColor: colors.card, borderColor: colors.errBorder }
+                                    ]}
+                                  >
+                                    <Text style={[styles.pillText, { color: colors.err }]}>
+                                      Remove
+                                    </Text>
+                                  </Pressable>
+                                </>
                               )}
                             </View>
                           )}
@@ -4355,6 +4517,19 @@ function MainScreen() {
                               <View style={styles.authRow}>
                                 {!locked && (
                                   <Pressable
+                                    onPress={() => void handleAdaptExistingRoutine(r.id)}
+                                    style={[
+                                      styles.pillChip,
+                                      { backgroundColor: colors.tile, borderColor: colors.border }
+                                    ]}
+                                  >
+                                    <Text style={[styles.pillText, { color: colors.ink }]}>
+                                      ⇄ Adapt
+                                    </Text>
+                                  </Pressable>
+                                )}
+                                {!locked && (
+                                  <Pressable
                                     onPress={() => {
                                       if (plan) {
                                         setSyncMode("append");
@@ -4420,24 +4595,74 @@ function MainScreen() {
                                         </Text>
                                       </Text>
                                       {!locked && r.exerciseCount > 1 && (
-                                        <Pressable
-                                          onPress={() =>
-                                            void handleRemoveRoutineExercise(r.id, ex.index)
-                                          }
-                                          style={[
-                                            styles.pillChip,
-                                            {
-                                              height: 26,
-                                              paddingHorizontal: 8,
-                                              backgroundColor: colors.card,
-                                              borderColor: colors.errBorder
+                                        <View style={styles.authRow}>
+                                          {ex.index > 0 && (
+                                            <Pressable
+                                              onPress={() =>
+                                                void handleReorderRoutineExercise(
+                                                  r.id,
+                                                  ex.index,
+                                                  ex.index - 1
+                                                )
+                                              }
+                                              style={[
+                                                styles.pillChip,
+                                                {
+                                                  height: 26,
+                                                  paddingHorizontal: 8,
+                                                  backgroundColor: colors.card,
+                                                  borderColor: colors.border
+                                                }
+                                              ]}
+                                            >
+                                              <Text style={{ fontSize: 11.5, fontWeight: "700", color: colors.ink }}>
+                                                ↑
+                                              </Text>
+                                            </Pressable>
+                                          )}
+                                          {ex.index < r.exerciseCount - 1 && (
+                                            <Pressable
+                                              onPress={() =>
+                                                void handleReorderRoutineExercise(
+                                                  r.id,
+                                                  ex.index,
+                                                  ex.index + 1
+                                                )
+                                              }
+                                              style={[
+                                                styles.pillChip,
+                                                {
+                                                  height: 26,
+                                                  paddingHorizontal: 8,
+                                                  backgroundColor: colors.card,
+                                                  borderColor: colors.border
+                                                }
+                                              ]}
+                                            >
+                                              <Text style={{ fontSize: 11.5, fontWeight: "700", color: colors.ink }}>
+                                                ↓
+                                              </Text>
+                                            </Pressable>
+                                          )}
+                                          <Pressable
+                                            onPress={() =>
+                                              void handleRemoveRoutineExercise(r.id, ex.index)
                                             }
-                                          ]}
-                                        >
-                                          <Text style={{ fontSize: 11.5, fontWeight: "600", color: colors.err }}>
-                                            Remove
-                                          </Text>
-                                        </Pressable>
+                                            style={[
+                                              styles.pillChip,
+                                              {
+                                                height: 26,
+                                                paddingHorizontal: 8,
+                                                backgroundColor: colors.card,
+                                                borderColor: colors.errBorder
+                                              }
+                                            ]}
+                                          >
+                                            <Text style={{ fontSize: 11.5, fontWeight: "600", color: colors.err }}>
+                                              Remove
+                                            </Text>
+                                          </Pressable>
+                                        </View>
                                       )}
                                     </View>
                                   );

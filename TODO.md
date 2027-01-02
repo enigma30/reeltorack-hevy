@@ -218,6 +218,15 @@
 - [x] **`T-061` Regular-Gym vs. Different-Gym First-Run Onboarding Parity (`Gym` Tab Presets + Style/Equipment Guidance & `versionCode: 13`)**
   - **Files:** `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`, `mobile-expo/app.json`, `FEATURES.md`, `ARCHITECTURE.md`, `docs/ONBOARDING_AND_CUJS.md`, `HANDOVER.md`
   - **Verified:** `pnpm -r typecheck && pnpm test && pnpm build:web && (cd mobile-expo && npm run typecheck && npx @expo/agent-cli doctor)`
+- [x] **`T-062` Clickable YouTube Timestamp Deep-Links (`youtu.be/<id>?t=<sec>`) in Hevy Notes & Shareable `/?v=<id>` Preview Links**
+  - **Files:** `packages/compiler/src/routine-compiler.ts`, `packages/compiler/test/compiler.test.ts`, `packages/shared/src/cuj-state.ts`, `mobile-expo/cujState.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` (`buildYoutubeTimestampDeepLink` & `extractYoutubeVideoId`)
+- [x] **`T-063` 1-Tap `"⇄ Adapt"` Existing Hevy Routines to Active Gym (`POST /api/hevy/routines/adapt`, `$0` Deterministic)**
+  - **Files:** `apps/web/src/app/api/hevy/routines/adapt/route.ts`, `apps/web/test/api-routes.test.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`
+  - **Verified:** `pnpm test` + `pnpm build:web` (`25/25` routes)
+- [x] **`T-064` `↑` / `↓` Exercise Reordering on Workout Preview & Existing Hevy Routines + Lifter-Native Store/README Copy (`versionCode: 14`)**
+  - **Files:** `apps/web/src/app/api/hevy/routines/edit/route.ts`, `apps/web/src/components/ReelToRackStudio.tsx`, `mobile-expo/App.tsx`, `mobile-expo/app.json`, `mobile-expo/store.config.json`, `packages/shared/src/brand.ts`, `apps/web/src/app/layout.tsx`, `README.md`
+  - **Verified:** `pnpm -r typecheck && pnpm test && pnpm build:web && (cd mobile-expo && npm run typecheck && npx @expo/agent-cli doctor)` (`65/65` Vitest tests, `20/20` `expo-doctor`)
 
 ---
 

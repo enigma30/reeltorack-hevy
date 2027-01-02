@@ -11,6 +11,7 @@ import { POST as compilePost } from "../src/app/api/routines/compile/route.js";
 import { POST as routinePlanPost } from "../src/app/api/routines/plan/route.js";
 import { POST as routineSyncPost } from "../src/app/api/hevy/routines/sync/route.js";
 import { POST as routineEditPost } from "../src/app/api/hevy/routines/edit/route.js";
+import { POST as routineAdaptPost } from "../src/app/api/hevy/routines/adapt/route.js";
 import { POST as foldersPost } from "../src/app/api/hevy/folders/route.js";
 import { GET as oauthStartGet } from "../src/app/api/hevy/oauth/start/route.js";
 import { POST as oauthDisconnectPost } from "../src/app/api/hevy/oauth/disconnect/route.js";
@@ -578,6 +579,43 @@ describe("@reeltorack/web API Route Integration Suite", () => {
       const editRes = await routineEditPost(editReq);
       expect(editRes.status).toBe(401);
       expect(((await editRes.json()) as { reasonCode: string }).reasonCode).toBe(
+        "HEVY_AUTH_EXPIRED"
+      );
+
+      // Reorder payload validation + auth check
+      const sameIdxReorderReq = new NextRequest("http://localhost:3000/api/hevy/routines/edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ routineId: "r-1", moveFromIndex: 1, moveToIndex: 1 })
+      });
+      expect((await routineEditPost(sameIdxReorderReq)).status).toBe(400);
+
+      const reorderReq = new NextRequest("http://localhost:3000/api/hevy/routines/edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ routineId: "r-1", moveFromIndex: 2, moveToIndex: 0 })
+      });
+      expect((await routineEditPost(reorderReq)).status).toBe(401);
+
+      // Existing Hevy routine gym-adaptation route validation + auth check
+      const missingIdAdaptReq = new NextRequest("http://localhost:3000/api/hevy/routines/adapt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gymProfile: getGymPresetById("hotel-50lb-10stack") })
+      });
+      expect((await routineAdaptPost(missingIdAdaptReq)).status).toBe(400);
+
+      const adaptReq = new NextRequest("http://localhost:3000/api/hevy/routines/adapt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          routineId: "r-push-1",
+          gymProfile: getGymPresetById("hotel-50lb-10stack")
+        })
+      });
+      const adaptRes = await routineAdaptPost(adaptReq);
+      expect(adaptRes.status).toBe(401);
+      expect(((await adaptRes.json()) as { reasonCode: string }).reasonCode).toBe(
         "HEVY_AUTH_EXPIRED"
       );
     } finally {

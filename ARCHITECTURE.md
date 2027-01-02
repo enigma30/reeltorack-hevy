@@ -51,8 +51,9 @@ reeltorack-hevy/
 │           │       ├── hevy/oauth/callback/route.ts # Code exchange at hevy.com/api/token -> rtr_hevy_tokens
 │           │       ├── hevy/oauth/disconnect/route.ts
 │           │       ├── hevy/folders/route.ts        # Create/ensure Hevy routine folder from Routines tab
+│           │       ├── hevy/routines/adapt/route.ts # $0 deterministic gym-adaptation of an existing Hevy routine
 │           │       ├── hevy/routines/sync/route.ts  # Folder check + POST custom templates + POST/PUT routines + snapshot
-│           │       ├── hevy/routines/edit/route.ts  # Remove exercise from routine (with "All" lock + 1-Tap Undo)
+│           │       ├── hevy/routines/edit/route.ts  # Remove or reorder exercises in routine ("All" lock + 1-Tap Undo)
 │           │       ├── hevy/routines/rename/route.ts
 │           │       ├── hevy/routines/undo/route.ts  # 1-Tap PUT /v1/routines/{id} restore from rtr_snapshots
 │           │       └── hevy/webhook/                # HMAC Hevy-Signature verify + Double Progression + /simulate

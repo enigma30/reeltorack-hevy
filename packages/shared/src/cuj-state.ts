@@ -1912,3 +1912,53 @@ export function scalePrescribedLoadForAlternative(params: {
 
   return previousLoad;
 }
+
+/**
+ * T-062 (v1.5): Extracts an 11-char YouTube video ID for clickable timestamp deep-links and shareable `?v=<id>` links.
+ */
+export function extractYoutubeVideoId(url: string | null | undefined): string | null {
+  if (!url || !url.trim()) return null;
+  try {
+    const parsed = new URL(url.trim());
+    const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+    let candidate: string | null = null;
+    if (host === "youtu.be") {
+      candidate = parsed.pathname.split("/").filter(Boolean)[0] ?? null;
+    } else if (host.endsWith("youtube.com")) {
+      if (parsed.pathname.startsWith("/shorts/") || parsed.pathname.startsWith("/embed/")) {
+        candidate = parsed.pathname.split("/").filter(Boolean)[1] ?? null;
+      } else {
+        candidate = parsed.searchParams.get("v");
+      }
+    }
+    return candidate && /^[A-Za-z0-9_-]{11}$/.test(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * T-064 (v1.5): Pure index-swapping helper for `↑` / `↓` exercise slot reordering on Workout previews.
+ */
+export function swapSlotIndexRecord<T>(
+  record: Record<number, T>,
+  indexA: number,
+  indexB: number
+): Record<number, T> {
+  const next: Record<number, T> = {};
+  for (const [kStr, val] of Object.entries(record)) {
+    const k = Number(kStr);
+    if (k === indexA) next[indexB] = val;
+    else if (k === indexB) next[indexA] = val;
+    else next[k] = val;
+  }
+  return next;
+}
+
+export function swapSlotIndexList(
+  list: readonly number[],
+  indexA: number,
+  indexB: number
+): number[] {
+  return list.map((idx) => (idx === indexA ? indexB : idx === indexB ? indexA : idx));
+}

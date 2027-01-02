@@ -1,7 +1,7 @@
 export const BRAND = {
   name: "ReelToRack",
   slug: "reeltorack-hevy",
-  tagline: "Turn any YouTube workout or saved Reel into a gym-adapted Hevy Routine.",
+  tagline: "Turn saved workout videos into Hevy routines built for your gym.",
   hevyDefaultFolderTitle: "ReelToRack",
   firestorePrefix: "rtr_" as const,
   localStorageKey: "reeltorack_hevy_state_v1" as const,

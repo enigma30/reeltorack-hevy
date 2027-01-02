@@ -6,6 +6,7 @@ import {
   VideoWorkoutExtract
 } from "@reeltorack/shared";
 import {
+  buildYoutubeTimestampDeepLink,
   compileWorkoutToHevyPlan,
   formatShortCustomExerciseTitle,
   formatShortRoutineTitle,
@@ -372,5 +373,26 @@ describe("@reeltorack/compiler Native-First Matcher & Gym-Swap Compiler", () => 
     expect(adaptedPlan.slots[0]?.finalDisplayName).toBe("DB RDL -> H.Clean -> OHP");
     expect(adaptedPlan.slots[0]?.customDraft?.exercise.equipment_category).toBe("dumbbell");
     expect(adaptedPlan.slots[0]?.quantizedDisplayLoad?.value).toBeLessThanOrEqual(50);
+  });
+
+  it("injects clickable youtu.be/<id>?t=<sec> timestamp deep-links into Hevy exercise notes", () => {
+    expect(
+      buildYoutubeTimestampDeepLink("https://www.youtube.com/watch?v=DxghLH1-ajQ", 74)
+    ).toBe("https://youtu.be/DxghLH1-ajQ?t=74");
+    expect(
+      buildYoutubeTimestampDeepLink("https://www.youtube.com/shorts/awB4-B9zlqc", 18)
+    ).toBe("https://youtu.be/awB4-B9zlqc?t=18");
+    expect(buildYoutubeTimestampDeepLink("https://instagram.com/reel/xyz", 18)).toBeNull();
+
+    const commercialGym = getGymPresetById("commercial-full");
+    const ytExtract: VideoWorkoutExtract = {
+      ...SAMPLE_YOUTUBE_EXTRACT,
+      sourceUrl: "https://www.youtube.com/watch?v=DxghLH1-ajQ"
+    };
+    const plan = compileWorkoutToHevyPlan(ytExtract, commercialGym);
+    expect(plan.slots[0]?.pinnedExerciseNotes).toContain("https://youtu.be/DxghLH1-ajQ?t=");
+    expect(plan.hevyPostRoutinePayload.routine.exercises[0]?.notes).toContain(
+      "https://youtu.be/DxghLH1-ajQ?t="
+    );
   });
 });

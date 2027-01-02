@@ -1,6 +1,6 @@
-# ReelToRack for Hevy
+# ReelToRack — Videos & Gym Swaps for Hevy
 
-> **Turn any YouTube workout, Short, or saved Instagram Reel into a playable Hevy Routine — matched to Hevy's exercise library, auto-minted with missing Custom Exercises, and adapted to your real gym's equipment & weight increments.**
+> **Stop letting great workouts die in your Saved folder.** Turn any YouTube workout, Short, saved Instagram Reel, or workout caption into a playable Hevy routine in seconds—matched to Hevy's exercise library and adapted to the equipment actually in your gym.
 
 - **Live Web & PWA App:** **https://reeltorack-hevy-544992690643.us-central1.run.app**
 - **Repository:** **https://github.com/enigma30/reeltorack-hevy**
@@ -9,10 +9,10 @@
 
 ## Why Lifters Use ReelToRack
 
-1. **Rescue Workouts from Your Saved Folder:** Lifters save dozens of hypertrophy, strength, and conditioning videos on YouTube and Instagram—then rarely run them because manually pausing a video to decode unnamed exercises, set structures, rep ranges, rest periods, and form cues into Hevy takes 15 minutes.
-2. **Smart Native-First Matching & Custom Exercise Minting:** Science-based and athletic videos frequently feature movements like *Katana Cable Tricep Extensions*, *Bayesian Cable Curls*, *Meadows Rows*, or *Dumbbell Bear Complexes*. ReelToRack maps standard lifts to Hevy's official 400+ templates (preserving historical PR graphs) and mints custom exercises *only* for genuine catalog gaps—with built-in Hevy Free-tier (`7-slot`) protection.
-3. **The Creator's Gym != Your Gym:** A YouTube Push Day filmed in a mega-gym with a *Pendulum Squat*, *Pec Deck*, and *2.5-lb micro-plates* breaks the moment you walk into an apartment gym, garage rack, or hotel fitness center with *50-lb max dumbbells* and *10-lb cable stack jumps*.
-4. **Multimodal Video Perception + Webhook Progression:** Unlike text-only assistants, ReelToRack uses **Gemini 4 Multimodal & Agentic Video Understanding** to inspect visual movement frames, grip orientations, and 15-second gym equipment walkthroughs, paired with Hevy OAuth & `workout.created` webhooks for increment-aware Double Progression.
+1. **Video & Reel → Playable Hevy Routine:** Paste or share a workout link (or saved `.mp4` clip) to extract exercises, sets, rep ranges, supersets, rest timers, and **clickable YouTube timestamp form links** (`youtu.be/<id>?t=<sec>`) inside your Hevy exercise notes.
+2. **Matches Hevy First, Creates Custom Moves When Needed:** Maps standard lifts to Hevy's official 400+ catalog so your historical PR graphs stay intact, and creates clean Custom Exercises for unique variations (*Katana Extension*, *Bayesian Curl*) and chained complexes (*`BB DL → H.Clean → OHP`*, *`KB Around the World`*)—with built-in Hevy Free-tier (`7-slot`) protection.
+3. **Adapts to Any Gym (`$0`, Instant):** Traveling to a 50-lb hotel gym, lifting in a garage rack, or missing a specific machine? Scan up to 6 gym photos or toggle missing stations once—every exercise and weight adapts automatically, with **1-tap `$0` alternatives (`⇄ Swap`)** on every lift and **1-tap `⇄ Adapt`** for your existing Hevy routines.
+4. **Routine & Folder Studio, Native Hevy Training:** Organize Hevy folders, reorder or remove exercises, or append new reels onto an existing routine (every edit backed by **1-Tap Undo**)—then tap **Open Hevy** to log your sets on the gym floor.
 
 ---
 

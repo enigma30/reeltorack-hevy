@@ -10,6 +10,7 @@ import {
   buildSavePreflightSummary,
   CompiledRoutinePlan,
   ExtractedMovement,
+  extractYoutubeVideoId,
   formatGymStationsChip,
   formatPlainAiSourceLabel,
   getImportStageLabel,
@@ -31,6 +32,8 @@ import {
   scalePrescribedLoadForAlternative,
   shouldRestorePersistedDraft,
   summarizeGymAdaptations,
+  swapSlotIndexList,
+  swapSlotIndexRecord,
   VideoWorkoutExtract
 } from "@reeltorack/shared";
 
@@ -1055,7 +1058,10 @@ export function ReelToRackStudio() {
 
     const params = new URLSearchParams(window.location.search);
     const hevyParam = params.get("hevy");
-    const sharedUrl = params.get("sharedUrl");
+    const vParam = params.get("v")?.trim() ?? "";
+    const sharedUrl =
+      params.get("sharedUrl") ||
+      (/^[A-Za-z0-9_-]{11}$/.test(vParam) ? `https://www.youtube.com/watch?v=${vParam}` : null);
     const sharedText = params.get("sharedText");
     const sharedDraftId = params.get("draft");
     const shareError = params.get("shareError");
@@ -1194,6 +1200,7 @@ export function ReelToRackStudio() {
       } else if (sharedUrl && isValidVideoUrl(sharedUrl)) {
         const url = new URL(window.location.href);
         url.searchParams.delete("sharedUrl");
+        url.searchParams.delete("v");
         window.history.replaceState({}, "", url.pathname + url.search);
         await runUrlImport(sharedUrl, chosen);
       } else if (sharedText && sharedText.trim().length >= 6) {
@@ -1399,6 +1406,29 @@ export function ReelToRackStudio() {
     setSkipAdaptSlots(nextSkip);
     setCustomExTitles(nextTitles);
     setExpandedSlotIdx(null);
+    setSwapOpenSlotIdx(null);
+    setEditingSlotIdx(null);
+    const nextExtract: VideoWorkoutExtract = { ...extract, movements: nextMovements };
+    await recompileForGym(nextExtract, activeGym, nextOverrides, nextTitles, nextSkip);
+  };
+
+  const handleMoveSlot = async (slotIdx: number, direction: -1 | 1) => {
+    if (!extract) return;
+    const targetIdx = slotIdx + direction;
+    if (targetIdx < 0 || targetIdx >= extract.movements.length) return;
+    setSavedReceipt(null);
+    const nextMovements = [...extract.movements];
+    const a = nextMovements[slotIdx]!;
+    const b = nextMovements[targetIdx]!;
+    nextMovements[slotIdx] = { ...b, orderIndex: slotIdx };
+    nextMovements[targetIdx] = { ...a, orderIndex: targetIdx };
+    const nextOverrides = swapSlotIndexRecord(slotOverrides, slotIdx, targetIdx);
+    const nextTitles = swapSlotIndexRecord(customExTitles, slotIdx, targetIdx);
+    const nextSkip = swapSlotIndexList(skipAdaptSlots, slotIdx, targetIdx);
+    setSlotOverrides(nextOverrides);
+    setCustomExTitles(nextTitles);
+    setSkipAdaptSlots(nextSkip);
+    setExpandedSlotIdx(targetIdx);
     setSwapOpenSlotIdx(null);
     setEditingSlotIdx(null);
     const nextExtract: VideoWorkoutExtract = { ...extract, movements: nextMovements };
@@ -1937,6 +1967,85 @@ export function ReelToRackStudio() {
         status: 503,
         rawMessage: "Connection error updating routine.",
         retryFn: () => void handleRemoveRoutineExercise(routineId, exerciseIdx)
+      });
+    }
+  };
+
+  const handleReorderRoutineExercise = async (
+    routineId: string,
+    fromIdx: number,
+    toIdx: number
+  ) => {
+    setToast({ kind: "loading", text: "Reordering routine..." });
+    try {
+      const res = await fetch("/api/hevy/routines/edit", {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify({ routineId, moveFromIndex: fromIdx, moveToIndex: toIdx })
+      });
+      const data = (await res.json()) as {
+        backupSnapshot?: StoredSnapshotItem;
+        reasonCode?: string;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        showMappedErrorToast({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Could not reorder routine."
+        });
+        return;
+      }
+      await refreshSession();
+      setToast({
+        kind: "success",
+        text: data.message ?? "Reordered routine in Hevy",
+        undoSnapshot: data.backupSnapshot
+      });
+    } catch {
+      showMappedErrorToast({
+        status: 503,
+        rawMessage: "Connection error reordering routine.",
+        retryFn: () => void handleReorderRoutineExercise(routineId, fromIdx, toIdx)
+      });
+    }
+  };
+
+  const handleAdaptExistingRoutine = async (routineId: string) => {
+    setToast({ kind: "loading", text: `Adapting routine for ${activeGym.name}...` });
+    try {
+      const res = await fetch("/api/hevy/routines/adapt", {
+        method: "POST",
+        headers: buildHeaders(true),
+        body: JSON.stringify({ routineId, gymProfile: activeGym })
+      });
+      const data = (await res.json()) as {
+        extract?: VideoWorkoutExtract;
+        plan?: CompiledRoutinePlan;
+        aiSource?: AiSource;
+        reasonCode?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.extract || !data.plan) {
+        showMappedErrorToast({
+          status: res.status,
+          reasonCode: data.reasonCode,
+          rawMessage: data.error ?? "Could not adapt routine."
+        });
+        return;
+      }
+      setActiveTab("import");
+      applyWorkout(data.extract, data.plan, data.aiSource ?? "parsed_text");
+      setToast({
+        kind: "success",
+        text: `Adapted for ${activeGym.name} — review swaps & Save to Hevy.`
+      });
+    } catch {
+      showMappedErrorToast({
+        status: 503,
+        rawMessage: "Connection error adapting routine.",
+        retryFn: () => void handleAdaptExistingRoutine(routineId)
       });
     }
   };
@@ -2839,6 +2948,33 @@ export function ReelToRackStudio() {
                     <option value="__edit_gym__">+ Manage gyms…</option>
                   </select>
 
+                  {extractYoutubeVideoId(extract.sourceUrl) && (
+                    <button
+                      type="button"
+                      className="pill-chip"
+                      style={{ height: 32, padding: "0 10px" }}
+                      title="Copy shareable workout preview link"
+                      onClick={() => {
+                        const vid = extractYoutubeVideoId(extract.sourceUrl);
+                        if (!vid) return;
+                        const shareLink = `${window.location.origin}/?v=${vid}`;
+                        navigator.clipboard
+                          ?.writeText(shareLink)
+                          .then(() =>
+                            setToast({
+                              kind: "success",
+                              text: "Copied shareable workout preview link"
+                            })
+                          )
+                          .catch(() =>
+                            setToast({ kind: "success", text: shareLink })
+                          );
+                      }}
+                    >
+                      Share
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     className="circle-btn"
@@ -3328,13 +3464,35 @@ export function ReelToRackStudio() {
                                   </button>
                                 )}
                                 {plan.slots.length > 1 && (
-                                  <button
-                                    type="button"
-                                    className="pill-chip danger"
-                                    onClick={() => void handleRemoveSlot(slot.slotIndex)}
-                                  >
-                                    Remove
-                                  </button>
+                                  <>
+                                    {slot.slotIndex > 0 && (
+                                      <button
+                                        type="button"
+                                        className="pill-chip"
+                                        aria-label="Move exercise up"
+                                        onClick={() => void handleMoveSlot(slot.slotIndex, -1)}
+                                      >
+                                        ↑ Up
+                                      </button>
+                                    )}
+                                    {slot.slotIndex < plan.slots.length - 1 && (
+                                      <button
+                                        type="button"
+                                        className="pill-chip"
+                                        aria-label="Move exercise down"
+                                        onClick={() => void handleMoveSlot(slot.slotIndex, 1)}
+                                      >
+                                        ↓ Down
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="pill-chip danger"
+                                      onClick={() => void handleRemoveSlot(slot.slotIndex)}
+                                    >
+                                      Remove
+                                    </button>
+                                  </>
                                 )}
                               </div>
                             )}
@@ -3701,6 +3859,16 @@ export function ReelToRackStudio() {
                                   {!locked && (
                                     <button
                                       type="button"
+                                      className="pill-chip"
+                                      title={`Adapt "${r.title}" to ${activeGym.name}`}
+                                      onClick={() => void handleAdaptExistingRoutine(r.id)}
+                                    >
+                                      ⇄ Adapt
+                                    </button>
+                                  )}
+                                  {!locked && (
+                                    <button
+                                      type="button"
                                       className={`pill-chip ${plan ? "active" : ""}`}
                                       title={
                                         plan
@@ -3766,16 +3934,52 @@ export function ReelToRackStudio() {
                                           </span>
                                         </div>
                                         {!locked && r.exerciseCount > 1 && (
-                                          <button
-                                            type="button"
-                                            className="pill-chip danger"
-                                            style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
-                                            onClick={() =>
-                                              void handleRemoveRoutineExercise(r.id, ex.index)
-                                            }
-                                          >
-                                            Remove
-                                          </button>
+                                          <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                                            {ex.index > 0 && (
+                                              <button
+                                                type="button"
+                                                className="pill-chip"
+                                                aria-label="Move up"
+                                                style={{ height: 26, padding: "0 7px", fontSize: 11.5 }}
+                                                onClick={() =>
+                                                  void handleReorderRoutineExercise(
+                                                    r.id,
+                                                    ex.index,
+                                                    ex.index - 1
+                                                  )
+                                                }
+                                              >
+                                                ↑
+                                              </button>
+                                            )}
+                                            {ex.index < r.exerciseCount - 1 && (
+                                              <button
+                                                type="button"
+                                                className="pill-chip"
+                                                aria-label="Move down"
+                                                style={{ height: 26, padding: "0 7px", fontSize: 11.5 }}
+                                                onClick={() =>
+                                                  void handleReorderRoutineExercise(
+                                                    r.id,
+                                                    ex.index,
+                                                    ex.index + 1
+                                                  )
+                                                }
+                                              >
+                                                ↓
+                                              </button>
+                                            )}
+                                            <button
+                                              type="button"
+                                              className="pill-chip danger"
+                                              style={{ height: 26, padding: "0 8px", fontSize: 11.5 }}
+                                              onClick={() =>
+                                                void handleRemoveRoutineExercise(r.id, ex.index)
+                                              }
+                                            >
+                                              Remove
+                                            </button>
+                                          </div>
                                         )}
                                       </div>
                                     );

@@ -6,12 +6,12 @@
 
 ## 1. Current Status Snapshot
 
-- **Last Updated:** `2027-01-01T10:48:00-08:00`
-- **Active Phase:** **Production Live v1.4 (`T-000`..`T-061`: `$0` Deterministic Exercise Alternatives `⇄ Swap` + Inline Equipment Disable, Full Hevy Routine & Folder Management on `Routines`, Pre-Targeted `+ Add reel`, and Regular vs. Different Gym Onboarding)**
-- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00024`)
+- **Last Updated:** `2027-01-01T23:38:00-08:00`
+- **Active Phase:** **Production Live v1.5 (`T-000`..`T-064`: Clickable `youtu.be/<id>?t=<sec>` Form Deep-Links in Hevy Notes, 1-Tap `⇄ Adapt` for Existing Hevy Routines, `↑`/`↓` Exercise Reordering, Shareable `/?v=<id>` Preview Links & Lifter-Native Store/README Copy)**
+- **Live Cloud Run URL:** `https://reeltorack-hevy-544992690643.us-central1.run.app` (`revision reeltorack-hevy-00026`)
 - **EAS Project:** `@another-engineer/reeltorack-hevy` (`8e5a041a-7906-4650-8420-2051ea67100d`)
 - **Public GitHub Repo:** `https://github.com/enigma30/reeltorack-hevy`
-- **Next Atomic Action:** Upload signed `.aab` (`versionCode: 13`, `dist-android/reeltorack-hevy-1.0.0-vc13.aab`) to Google Play Internal Testing and collect tester feedback.
+- **Next Atomic Action:** Request removal of Hevy's 10-account OAuth development cap in `developers.hevy.com/apps`, upload signed `.aab` (`versionCode: 14`, `dist-android/reeltorack-hevy-1.0.0-vc14.aab`) to Google Play Testing, and publish launch posts.
 
 ---
 
@@ -54,6 +54,12 @@ TOKEN_ENCRYPTION_KEY=
 ---
 
 ## 4. Session Log (Newest First)
+
+### `2027-01-01 23:38 PST` — Session #23 (v1.5 Clickable YouTube Form Deep-Links in Hevy Notes, 1-Tap `⇄ Adapt` for Existing Hevy Routines, `↑`/`↓` Reordering, Shareable `/?v=<id>` Links & Lifter-Native Copy)
+- Shipped `T-062`..`T-064` across `@reeltorack/compiler`, `@reeltorack/shared`, Next.js API routes + Web/PWA (`apps/web`), Native iOS/Android (`mobile-expo`, `versionCode: 14`), and store/README documentation:
+  1. **Clickable YouTube Timestamp Form Links & Shareable `/?v=<id>` Previews (`T-062`):** Added `buildYoutubeTimestampDeepLink` in `@reeltorack/compiler` so pinned Hevy exercise notes include tappable `https://youtu.be/<id>?t=<sec>` links alongside `🎥 MM:SS` cues, plus `/?v=<11-char-id>` URL intake and a 1-tap `Share` link copier on Workout previews (`$0` cached loads).
+  2. **1-Tap `"⇄ Adapt"` on Existing Hevy Routines (`T-063`):** Added `POST /api/hevy/routines/adapt` (`$0`, `<20ms`, zero AI calls, `"All"` protected) and a `⇄ Adapt` button on every editable routine in `Routines` so users traveling to a Hotel or Home gym can adapt any existing Hevy routine without needing a video.
+  3. **`↑` / `↓` Exercise Reordering & Lifter-Native Copy (`T-064`):** Added index-preserving `↑ Up` / `↓ Down` slot reordering on Workout previews and `moveFromIndex`/`moveToIndex` reordering inside `POST /api/hevy/routines/edit` (with 1-Tap Undo), and refreshed `BRAND.tagline`, `layout.tsx`, `store.config.json`, and `README.md` with clean, buzzword-free lifter copy (`65/65` Vitest tests, `25/25` Next.js routes, `20/20` `expo-doctor`).
 
 ### `2027-01-01 10:48 PST` — Session #22 (v1.4 `$0` Exercise Alternatives `⇄ Swap`, Inline Equipment Disable, Routine/Folder Studio & Regular/Different Gym Onboarding)
 - Shipped `T-059`..`T-061` across `@reeltorack/shared`, Next.js API routes + Web/PWA (`apps/web`), and Native iOS/Android (`mobile-expo`, `versionCode: 13`):

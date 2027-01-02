@@ -4,6 +4,7 @@ import {
   buildOfflineWorkoutFallback,
   buildPresetGymForUnit,
   buildSavePreflightSummary,
+  extractYoutubeVideoId,
   formatGymStationsChip,
   formatPlainAiSourceLabel,
   getImportStageLabel,
@@ -15,7 +16,9 @@ import {
   resolveSetupChecklist,
   scalePrescribedLoadForAlternative,
   shouldRestorePersistedDraft,
-  summarizeGymAdaptations
+  summarizeGymAdaptations,
+  swapSlotIndexList,
+  swapSlotIndexRecord
 } from "../src/index.js";
 import * as mobileCuj from "../../../mobile-expo/cujState.js";
 
@@ -460,5 +463,22 @@ describe("v1.3 CUJ & state-honesty helpers (T-043 .. T-057)", () => {
         gym: commercial
       })
     ).toEqual({ value: 60, unit: "lb" });
+  });
+
+  it("T-062 & T-064 (v1.5): extracts YouTube video IDs for shareable ?v= links and swaps slot index state cleanly on ↑/↓ reorder", () => {
+    expect(extractYoutubeVideoId("https://www.youtube.com/watch?v=DxghLH1-ajQ")).toBe(
+      "DxghLH1-ajQ"
+    );
+    expect(extractYoutubeVideoId("https://youtu.be/awB4-B9zlqc?si=123")).toBe("awB4-B9zlqc");
+    expect(mobileCuj.extractYoutubeVideoId("https://www.youtube.com/shorts/N4mMVG8S5Kg")).toBe(
+      "N4mMVG8S5Kg"
+    );
+    expect(extractYoutubeVideoId("https://www.instagram.com/reel/abc")).toBeNull();
+
+    expect(
+      swapSlotIndexRecord({ 0: "CUSTOM_MINT", 2: "NATIVE_FALLBACK" }, 0, 1)
+    ).toEqual({ 1: "CUSTOM_MINT", 2: "NATIVE_FALLBACK" });
+    expect(swapSlotIndexList([0, 2], 0, 1)).toEqual([1, 2]);
+    expect(mobileCuj.swapSlotIndexRecord({ 1: "My Move" }, 1, 0)).toEqual({ 0: "My Move" });
   });
 });
